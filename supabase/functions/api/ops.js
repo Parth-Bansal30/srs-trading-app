@@ -724,6 +724,52 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
         p_total: Number.isFinite(total) ? Math.round(total * 100) / 100 : null });
     },
     /**
+     * Opening data from Excel (9 Dec 2026) — what the app already has, so the phone can show the plan
+     * (@srs/core openingPlan) before anything is saved. Owners only.
+     */
+    async openingContext(caller) {
+      need(caller, 'settings');
+      return rpc('api_opening_context', { p_caller: caller.id });
+    },
+    /** Every import so far: when, by whom, what came in, and whether it can still be undone (and if not, what is in the way). */
+    async openingImports(caller) {
+      need(caller, 'settings');
+      return rpc('api_opening_imports', { p_caller: caller.id });
+    },
+    /**
+     * Bring it all in: { as_on, file_name, file_hash, book } — book = @srs/core readOpeningBook(sheets) as read on the phone.
+     * The plan is worked out again here from fresh data; a single row that can't be saved stops everything (400
+     * opening_problems with the count), so what is saved is exactly what the person saw. One database call saves it all.
+     */
+    async openingImport(caller, a, key, hash) {
+      need(caller, 'settings');
+      const book = a?.book;
+      if (!book || typeof book !== 'object' || !book.sections || typeof book.sections !== 'object') throw bad('Choose the Excel file again.');
+      for (const [sec, s] of Object.entries(book.sections)) {
+        if (!core.OPENING_SECTIONS.includes(sec) || !s || !Array.isArray(s.rows)) throw bad('Choose the Excel file again.');
+        if (s.rows.length > core.OPENING_MAX_ROWS) throw bad(`Too many rows in one sheet (up to ${core.OPENING_MAX_ROWS}).`);
+        for (const r of s.rows) if (!r || typeof r.cells !== 'object' || !Number.isInteger(r.n)) throw bad('Choose the Excel file again.');
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(a?.as_on || ''))) throw bad('Choose the day these balances are for.');
+      const existing = await rpc('api_opening_context', { p_caller: caller.id });
+      const plan = core.openingPlan({ book: { sections: book.sections, unknown: [], problems: [] }, existing, asOf: a.as_on, perms: caller.perms });
+      if (plan.errors > 0) throw new ApiError(400, 'opening_problems', `${plan.errors} ${plan.errors === 1 ? 'thing needs' : 'things need'} fixing in the file first.`, { errors: plan.errors });
+      if (!plan.ok) throw new ApiError(409, 'opening_nothing', 'Nothing new to bring in — everything in the file is already in the app.');
+      const p = core.openingPayload(plan, { fileName: text(a.file_name, 200), fileHash: /^[0-9a-f]{64}$/.test(a.file_hash || '') ? a.file_hash : null });
+      const shapeName = (x) => (x ? x[0].toUpperCase() + x.slice(1) : null);
+      p.stock = p.stock.map((x) => ({ ...x, description: [x.code, shapeName(x.shape), x.label].filter(Boolean).join(' ').slice(0, 200) }));
+      p.summary = Object.fromEntries(Object.entries(plan.sections).map(([sec, s]) => [sec, s.sums]));
+      return rpc('api_opening_import', { p_caller: caller.id, p_key: key, p_hash: hash, p });
+    },
+    /** Undo one import together (only while nothing was built on top of it — the database says what is in the way). */
+    async openingUndo(caller, a, key, hash) {
+      need(caller, 'settings');
+      const id = uuid(a?.import_id, 'Which import?');
+      const why = text(a?.reason, 300);
+      if (!why) throw bad('Write why it is being undone.');
+      return rpc('api_opening_undo', { p_caller: caller.id, p_key: key, p_hash: hash, p_import: id, p_reason: why });
+    },
+    /**
      * The GST bills of a month, to type each Tally bill no. (22 Nov 2026): every GST slip with its Tally no., date and
      * total, which GSTR-1 table it goes in, and where it stands — waiting · done · differs (Tally's total is not the
      * slip's) · deleted (the CA cancels the bill or makes a credit note). Also the next Tally no. to suggest.
@@ -2388,7 +2434,7 @@ Question: ${question}`;
 }
 
 /** Operations that change something need a request key; readers don't. */
-export const READ_OPS = new Set(['dayBook', 'salesDays', 'stockOn', 'gstContext', 'slipGstGet', 'tallyPending', 'gstMonth', 'gstBills', 'customerBrief', 'customerJoinPreview', 'customerJoins', 'cashRoom', 'supplierKhata', 'cheques', 'reviewList', 'accounts', 'weighingList', 'weighedList', 'askSteelQuestion', 'khata', 'reminderList', 'reminderPreview', 'daySummary', 'eveningGet', 'deletedSlips', 'deletePreview',
+export const READ_OPS = new Set(['openingContext', 'openingImports', 'dayBook', 'salesDays', 'stockOn', 'gstContext', 'slipGstGet', 'tallyPending', 'gstMonth', 'gstBills', 'customerBrief', 'customerJoinPreview', 'customerJoins', 'cashRoom', 'supplierKhata', 'cheques', 'reviewList', 'accounts', 'weighingList', 'weighedList', 'askSteelQuestion', 'khata', 'reminderList', 'reminderPreview', 'daySummary', 'eveningGet', 'deletedSlips', 'deletePreview',
   'stockData', 'stockItem', 'purchaseContext', 'purchases', 'purchase', 'readPurchaseBill',
   'cashBook', 'expenses', 'uploadReceipt', 'expenseFile', 'accountBalances', 'accountBook', 'suppliers', 'passkeys']);
 

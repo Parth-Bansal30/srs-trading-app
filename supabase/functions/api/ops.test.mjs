@@ -1364,3 +1364,51 @@ test('a new supplier where it is needed (9 Nov 2026): checked, then the database
   await rejects(ops.createSupplier(owner, { name: 'X', gstin: '07AAAAA0000A1Z0' }, 'k3', 'h'), 400);
   await rejects(ops.createSupplier({ id: 'p-x', company_id: 'c1', perms: { weigh: 1 } }, { name: 'X' }, 'k4', 'h'), 403);
 });
+
+test('opening data from Excel (9 Dec 2026): the plan is worked out again here; one bad row stops it all; owners only', async () => {
+  const calls = [];
+  const existing = { today: '2026-12-08', stock: [], stock_imported: null, customers: [], suppliers: [],
+    materials: [{ id: EN8, code: 'EN8', family: 'carbon', active: true, hsn: '7214', sell_rate: 92, cut_rate: 0.4 }],
+    accounts: [{ id: 'a-cash', name: 'Cash', kind: 'cash', is_drawer: true, hidden: false, known: false, balance: 0 }] };
+  const rpc = async (fn, args) => { calls.push({ fn, args }); return fn === 'api_opening_context' ? existing : { import_id: 'imp-1' }; };
+  const { ops } = makeOps({ core, rpc, companySettings: async () => ({}), askModel: null });
+  const book = core.readOpeningBook([
+    { name: 'Customers', rows: [['Customer name', 'Phone', 'Old balance – GST bill ₹', 'Old balance – No bill ₹'], ['Sharma Engg', '98100 12345', '25,000', '3,000 Cr']] },
+    { name: 'Stock', rows: [['Grade', 'Shape', 'Weight kg', 'Rate paid'], ['en8', 'gol', '1 ton', '68'], ['EN 8', 'flat', '250', '70']] },
+    { name: 'Money', rows: [['Account name', 'Kind', 'Balance'], ['Galla', 'Cash', '42,500']] },
+  ]);
+  const hash = 'ab'.repeat(32);
+  assert.deepEqual(await ops.openingImport(owner, { as_on: '2026-12-08', file_name: 'dad.xlsx', file_hash: hash, book }, 'k', 'h'), { import_id: 'imp-1' });
+  const p = calls.find((c) => c.fn === 'api_opening_import').args.p;
+  assert.deepEqual([p.as_on, p.file_name, p.file_hash], ['2026-12-08', 'dad.xlsx', hash]);
+  assert.deepEqual(p.customers, [{ action: 'new', customer_id: null, name: 'Sharma Engg', phone: '9810012345', gstin: null, address: null, notes: null,
+    dues: [{ side: 'pakka', amount: 25000, date: '2026-12-08', ref: null }], credits: [{ side: 'kacha', amount: 3000 }] }]);
+  assert.deepEqual(p.stock.map((x) => [x.material_id, x.shape, x.kg, x.rate, x.hsn, x.description]),
+    [[EN8, 'round', 1000, 68, '7214', 'EN8 Round'], [EN8, 'flat', 250, 70, '7214', 'EN8 Flat']]);
+  assert.deepEqual(p.money, [{ action: 'set', account_id: 'a-cash', name: 'Galla', kind: 'cash', owner: 'firm', number: null, credit_kind: null, credit_limit: null, balance: 42500, unhide: false }]);
+  assert.deepEqual(p.summary.customers.pakka, 25000);
+  assert.deepEqual(p.summary.stock.kg, 1250);
+
+  // one unreadable amount: nothing is saved
+  calls.length = 0;
+  const broken = core.readOpeningBook([{ name: 'Customers', rows: [['Customer name', 'Old balance – GST bill ₹'], ['A', '100'], ['B', 'lots']] }]);
+  await assert.rejects(ops.openingImport(owner, { as_on: '2026-12-08', book: broken }, 'k', 'h'), (e) => e.status === 400 && e.code === 'opening_problems');
+  assert.ok(!calls.some((c) => c.fn === 'api_opening_import'));
+  // the same file again, after it came in: nothing new
+  existing.customers = [{ id: 'c1', name: 'Sharma Engg', phone: '9810012345', active: true, entries: 2 }];
+  existing.stock_imported = { at: '2026-12-08T04:00:00Z' };
+  await assert.rejects(ops.openingImport(owner, { as_on: '2026-12-08', book: core.readOpeningBook([{ name: 'Customers', rows: [['Customer name', 'Old balance – GST bill ₹'], ['Sharma Engg', '']]}]) }, 'k', 'h'),
+    (e) => e.status === 409 && e.code === 'opening_nothing');
+  await assert.rejects(ops.openingImport(owner, { as_on: '2026-12-08', book }, 'k', 'h'), (e) => e.code === 'opening_problems');   // stock twice, Sharma has entries
+  // the shape of the request
+  await assert.rejects(ops.openingImport(owner, { as_on: '8/12/2026', book }, 'k', 'h'), /day these balances/);
+  await assert.rejects(ops.openingImport(owner, { as_on: '2026-12-08', book: { sections: { stock: { rows: [{ n: 1 }] } } } }, 'k', 'h'), /file again/);
+  await assert.rejects(ops.openingImport(owner, { as_on: '2026-12-08', book: { sections: { other: { rows: [] } } } }, 'k', 'h'), /file again/);
+  await assert.rejects(ops.openingImport(sales, { as_on: '2026-12-08', book }, 'k', 'h'), (e) => e.status === 403);
+  await assert.rejects(ops.openingContext(sales), (e) => e.status === 403);
+  // undo: which one, and why
+  await ops.openingUndo(owner, { import_id: ORDER, reason: '  wrong file ' }, 'k2', 'h2');
+  assert.deepEqual(calls.at(-1), { fn: 'api_opening_undo', args: { p_caller: 'p-owner', p_key: 'k2', p_hash: 'h2', p_import: ORDER, p_reason: 'wrong file' } });
+  await assert.rejects(ops.openingUndo(owner, { import_id: ORDER, reason: ' ' }, 'k', 'h'), /why/);
+  await assert.rejects(ops.openingUndo(owner, { import_id: 'x', reason: 'r' }, 'k', 'h'), /Which import/);
+});

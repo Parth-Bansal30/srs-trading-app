@@ -2,7 +2,7 @@
 // (createCustomer / updateCustomer), which checks the GST number and cleans the details.
 import { db } from './backend.js';
 import { AVATAR_COLOURS } from '../config/options.js';
-import { loadCatalog, customerRates } from './catalog.js';
+import { loadCatalog, customerRates, allRows } from './catalog.js';
 
 const q = async (p) => { const { data, error } = await p; if (error) throw error; return data; };
 const COLS = 'id,name,phone,gstin,address,notes,active,joined_into,joined_at';
@@ -10,7 +10,7 @@ const COLS = 'id,name,phone,gstin,address,notes,active,joined_into,joined_at';
 /** Every customer with their last finished slip (for "Last slip 17 Aug"). */
 export async function loadCustomers() {
   const [cs, done] = await Promise.all([
-    q(db.from('customers').select(COLS).order('name')),
+    allRows(() => db.from('customers').select(COLS).order('name').order('id')),
     q(db.from('orders').select('customer_id,slip_no,done_at').eq('status', 'done').order('done_at', { ascending: false }).limit(3000)).catch(() => []),
   ]);
   const last = new Map();

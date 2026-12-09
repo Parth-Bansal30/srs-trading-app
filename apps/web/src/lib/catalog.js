@@ -7,12 +7,26 @@ import { localCustomers } from './offline/overlay.js';
 let cache = null; let at = 0;
 const q = async (p) => { const { data, error } = await p; if (error) throw error; return data; };
 
+/**
+ * Every row of a list, 1,000 at a time: the database hands back at most 1,000 rows per read, and a shop's customer
+ * list can be longer (a Tally debtors list brought in from Excel easily is). make = () => a fresh query, ordered.
+ */
+export async function allRows(make, page = 1000) {
+  const out = [];
+  for (let from = 0; ; from += page) {
+    const { data, error } = await make().range(from, from + page - 1);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < page) return out;
+  }
+}
+
 export async function loadCatalog(force = false) {
   if (!force && cache && Date.now() - at < 60000) return cache;
   const [materials, rates, customers, settings] = await Promise.all([
     q(db.from('materials').select('id,code,family,density_override,active,info,hsn,gst_rate,hsn_checked_at').order('code')),
     q(db.from('current_material_rates').select('material_id,sell_rate,cut_rate')).catch(() => []),
-    q(db.from('customers').select('id,name,phone,notes,active,joined_into').order('name')),
+    allRows(() => db.from('customers').select('id,name,phone,notes,active,joined_into').order('name').order('id')),
     q(db.from('company_settings').select('*').maybeSingle()),
   ]);
   const rateOf = new Map(rates.map((r) => [r.material_id, r]));

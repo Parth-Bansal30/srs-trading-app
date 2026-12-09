@@ -184,7 +184,7 @@ export function StatementPaper({ doc, madeAt = new Date().toISOString(), showQr 
   const detail = (r) => {
     if (r.type === 'slip') return `${tIn(l, 'stmt_slip', r.slip)}${r.gst && !doc.gst_only ? ` · ${tIn(l, 'bill_gst_short')}` : ''}`;
     if (r.type === 'old') return r.slip ? tIn(l, 'old_slip', r.slip) : tIn(l, 'old_balance');
-    const what = r.amount < 0 ? tIn(l, 'doc_returned') : r.kind === 'settled' ? tIn(l, 'stmt_paid_for', r.slip) : r.pending ? tIn(l, 'stmt_pending') : r.kind === 'advance' && r.slip ? tIn(l, 'stmt_adv_for', r.slip) : tIn(l, 'stmt_pay_in');
+    const what = r.amount < 0 ? tIn(l, 'doc_returned') : r.kind === 'opening' ? tIn(l, 'stmt_opening_adv') : r.kind === 'settled' ? tIn(l, 'stmt_paid_for', r.slip) : r.pending ? tIn(l, 'stmt_pending') : r.kind === 'advance' && r.slip ? tIn(l, 'stmt_adv_for', r.slip) : tIn(l, 'stmt_pay_in');
     return [what, r.mode && r.mode !== 'Adjust' ? modeWord(l, r.mode) : null].filter(Boolean).join(' · ');
   };
   return (

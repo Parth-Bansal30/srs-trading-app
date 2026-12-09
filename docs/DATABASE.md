@@ -49,6 +49,7 @@ PostgreSQL on Supabase. Dev project: `srs-trading-dev` (Mumbai). Built only from
 | | `private.slip_counters` | Next internal and slip numbers (handed out one at a time) |
 | | `private.idempotency_keys` | Stops a retried save from happening twice |
 | Khata | `old_dues` | Old balances from the paper khata (lump sums or old slips, per side). Permanent; corrected by an exact opposite entry |
+| Opening | `opening_imports` | Opening data brought in from Excel (9 Dec 2026): what each import made (`items`), so it is undone together. Never deleted. Its old balances (`old_dues.import_id`) and money with us (payment kind `opening`, mode Adjust — never money in) belong to it |
 | | `reminders` | Every payment reminder someone approved: who, when, number, exact text. Permanent |
 | | `private.ai_usage` | Ask Claude questions per company per day (for the daily limit) |
 | | `private.jobs` | Background work queue (PDFs, WhatsApp, exports…). Worker comes later |
@@ -78,4 +79,5 @@ applied file was edited.
 - `05_login_and_pin` — login, PIN rules, lockouts, staff management (see `docs/LOGIN.md`)
 - `07_advances_old_dues_reminders` — returning/moving/keeping an advance, cancelling, old balances, reminders log, change-rate permission
 - `06_domain_operations` — the backend operations: permissions, companies never mix, retries never happen twice, slip numbers (starting number, daily/yearly in the shop's time zone), weighing, finishing, payment cancellation, cash count, settings, AI limit (see `docs/API.md`)
+- `36_opening_import` — opening data from Excel: all saved together; money with us is never money in; only the import writes or reverses its entries; stock comes in once; the undo puts everything back with opposite entries and is refused (naming what) once something was used
 - `04_structure_guards` — whole-database checks that catch any future table missing RLS, `company_id`, safe links, indexes, write protection or edit protection

@@ -33,7 +33,7 @@ import { online } from '../../lib/net.js';
 import { daysSince } from './Khata.jsx';
 import './khata.css';
 
-const KIND_WORD = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund', transfer: 'kind_transfer', join: 'kind_join' };
+const KIND_WORD = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund', transfer: 'kind_transfer', join: 'kind_join', opening: 'kind_opening' };
 
 export function Customer({ id }) {
   const [r, setR] = useState(undefined);
@@ -167,7 +167,7 @@ export function Customer({ id }) {
                 {e.rem > 0 ? <Chip tone={e.paid > 0 ? 'accent' : 'warn'}>{e.paid > 0 ? t('due_left', money(e.rem)) : t('s_unpaid')}</Chip> : <Chip tone="ok">{t('s_paid')}</Chip>}</div>
             </button>
           ) : (
-            <button class={`li ${e.cancelled ? 'pay-cancelled' : ''}`} style={e.pending ? 'opacity:.7' : ''} onClick={() => e.pid && e.kind !== 'join' && setPayOpen(e)}>
+            <button class={`li ${e.cancelled ? 'pay-cancelled' : ''}`} style={e.pending ? 'opacity:.7' : ''} onClick={() => e.pid && e.kind !== 'join' && e.kind !== 'opening' && setPayOpen(e)}>
               <div class={`iconbox tone-${e.cancelled ? 'neutral' : e.amt < 0 ? 'bad' : 'ok'}`}><Icon name={e.cancelled ? 'Ban' : e.mode && e.mode !== 'Adjust' ? modeIcon(e.mode) : 'RefreshCw'} size={18} /></div>
               <div class="grow"><div class="t">{e.pending ? t('pending_adv') : t(KIND_WORD[e.kind] || 'payment')}{e.mode && e.mode !== 'Adjust' ? ` · ${modeText(e.mode)}` : ''}</div>
                 {e.cancelled

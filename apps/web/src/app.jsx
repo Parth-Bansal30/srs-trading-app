@@ -49,6 +49,7 @@ import { Review } from './screens/review/Review.jsx';
 import { ChequeList } from './screens/money/ChequeList.jsx';
 import { ForCA } from './screens/ca/ForCA.jsx';
 import { GstBills } from './screens/ca/GstBills.jsx';
+import { Opening } from './screens/opening/Opening.jsx';
 import { DayBook } from './screens/daybook/DayBook.jsx';
 import { SupplierKhata } from './screens/stock/SupplierKhata.jsx';
 import { DirectSlip } from './screens/stock/DirectSlip.jsx';
@@ -98,6 +99,7 @@ const SCREENS = {
   '/cheques': () => <ChequeList />,
   '/ca': () => <ForCA />,
   '/gst-bills': () => <GstBills />,
+  '/opening': () => <Opening />,
   '/daybook': () => <DayBook />,
   '/bank/:account/:imp': ({ account, imp }) => <BankReview account={account} imp={imp} key={`${account}/${imp}`} />,
   '/suppliers': () => <Suppliers />,

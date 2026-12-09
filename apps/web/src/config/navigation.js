@@ -35,6 +35,7 @@ export const MENU = [                      // laptop left menu + the "More" scre
   { id: 'close', route: '/close-day', word: 'close_title', icon: 'ClipboardCheck', perm: 'today' },
   { id: 'deleted', route: '/slips/deleted', word: 'nav_deleted', icon: 'Trash2', perm: 'delete' },
   { id: 'guide', route: '/guide', word: 'nav_guide', icon: 'Sparkles' },
+  { id: 'opening', route: '/opening', word: 'nav_opening', icon: 'FileUp', perm: 'settings' },   // old khata, stock and balances from Excel (9 Dec 2026)
   { id: 'settings', route: '/settings', word: 'nav_settings', icon: 'Settings', perm: 'settings' },
 ];
 
@@ -65,4 +66,4 @@ export const NEEDS = [
 ];
 
 // Screens that use the whole screen (their own bottom buttons), so the bottom bar hides.
-export const FULL_SCREEN = ['/new', '/pickup/', '/weigh/', '/start', '/purchases/new', '/direct/', '/ca'];   // full screens: no tab bar over their save button
+export const FULL_SCREEN = ['/new', '/pickup/', '/weigh/', '/start', '/purchases/new', '/direct/', '/ca', '/opening'];   // full screens: no tab bar over their save button

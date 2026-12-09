@@ -17,7 +17,7 @@ import { Icon, Chip, Skeleton } from '../ui/kit.jsx';
 const RECENT = 'search:recent';
 const recent = () => { try { return JSON.parse(store.get(RECENT) || '[]'); } catch { return []; } };
 const remember = (q) => { const s = q.trim(); if (s.length < 2) return; store.set(RECENT, JSON.stringify([s, ...recent().filter((x) => x !== s)].slice(0, 6))); };
-const KIND = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund' };
+const KIND = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund', opening: 'kind_opening' };
 
 export function Search() {
   const [q, setQ] = useState(route.value.query.q || '');
@@ -96,7 +96,7 @@ export function Search() {
               <button class="li" onClick={() => open(x.customer_id ? `/customer/${x.customer_id}` : x.order_id ? `/slip/${x.order_id}` : '/khata')}>
                 <div class="iconbox tone-ok"><Icon name={modeIcon(x.mode)} size={18} /></div>
                 <div class="grow" style="min-width:0"><div class="t ellip">{x.customer || '—'}</div>
-                  <div class="s">{shortDate(x.received_at, tz)} · {t(KIND[x.kind] || 'payment')} · {modeText(x.mode)}</div></div>
+                  <div class="s">{shortDate(x.received_at, tz)} · {t(KIND[x.kind] || 'payment')}{x.mode !== 'Adjust' ? ` · ${modeText(x.mode)}` : ''}</div></div>
                 <b class="num" style="color:var(--ok)">{money(x.amount)}</b>
               </button>))}</Sec>
 

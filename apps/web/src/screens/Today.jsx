@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { t } from '../lib/i18n.js';
 import { me, company, can } from '../lib/session.js';
 import { loadToday } from '../lib/data.js';
-import { money, longDay, time } from '../lib/format.js';
+import { money, longDay, when } from '../lib/format.js';
 import { go } from '../lib/router.js';
 import { NEEDS } from '../config/navigation.js';
 import { STAGES, BILLS } from '../config/options.js';
@@ -133,7 +133,7 @@ export function Today() {
                 <button class="li" onClick={() => go(`/slip/${o.id}`)}>
                   <div class="grow">
                     <div class="t num ellip">#{o.slip_no} · {o.customers?.name}</div>
-                    <div class="s">{t('n_items', o.order_items?.[0]?.count ?? 0)} · {time(o.created_at, tz)}</div>
+                    <div class="s">{t('n_items', o.order_items?.[0]?.count ?? 0)} · {when(o.created_at, tz)}</div>
                   </div>
                   {o.status === 'done'
                     ? <div style="text-align:right"><div class="num" style="font-weight:700">{money(o.total_amount)}</div><Chip tone={BILLS[o.bill_type]?.tone}>{t(BILLS[o.bill_type]?.word)}</Chip></div>

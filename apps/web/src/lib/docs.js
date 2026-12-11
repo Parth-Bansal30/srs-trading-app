@@ -107,9 +107,11 @@ export function statementText(doc, url) {
     let what;
     if (r.type === 'slip') what = `#${r.slip}${r.gst && !doc.gst_only ? ' GST' : ''}`;
     else if (r.type === 'old') what = r.slip ? `${tIn(l, 'tx_old')} #${r.slip}` : tIn(l, 'tx_old');
+    else if (r.kind === 'return') what = `${tIn(l, r.amount < 0 ? 'doc_return_cancelled' : 'doc_return_credit')}${r.slip ? ` #${r.slip}` : ''}`;
     else if (r.amount < 0) what = tIn(l, 'tx_ret');
     else if (r.kind === 'advance' && r.slip) what = `${tIn(l, 'tx_adv')} #${r.slip} ${modeWord(l, r.mode)}`;
     else if (r.kind === 'settled' && r.slip) what = `${tIn(l, 'tx_paid')} #${r.slip}`;
+    else if (r.kind === 'discount') what = `${tIn(l, 'doc_discount')}${r.slip ? ` #${r.slip}` : ''}`;
     else what = `${tIn(l, 'tx_paid')} ${modeWord(l, r.mode)}`;
     return line(`${d} ${what.trim()}`, r.type === 'pay' ? signed(-r.amount) : signed(r.amount));
   };
@@ -145,7 +147,9 @@ export function slipText(doc, url) {
       ...(it.amount != null ? [line('', money(it.amount, true))] : [])];
   });
   const lines = slipSumLines(l, s);
-  const pays = s.payments.map((p) => `${p.amount < 0 ? tIn(l, 'doc_returned') : p.kind === 'advance' ? tIn(l, 'doc_pay_adv') : tIn(l, 'doc_pay')} ${shortDate(p.at, doc.timezone)} ${modeWord(l, p.mode)}: ${p.amount < 0 ? '+' : '−'} ${money(Math.abs(p.amount), true)}`.replace(/\s+:/, ':'));
+  const pays = s.payments.map((p) => (p.kind === 'from_khata' || p.kind === 'discount' || p.kind === 'return'
+    ? `${tIn(l, p.kind === 'discount' ? 'doc_discount' : p.kind === 'return' ? (p.amount < 0 ? 'doc_return_cancelled' : 'doc_return_credit') : 'doc_pay_khata')}: ${p.amount < 0 ? '+' : '−'} ${money(Math.abs(p.amount), true)}`
+    : `${p.amount < 0 ? tIn(l, 'doc_returned') : p.kind === 'advance' ? tIn(l, 'doc_pay_adv') : tIn(l, 'doc_pay')} ${shortDate(p.at, doc.timezone)} ${modeWord(l, p.mode)}: ${p.amount < 0 ? '+' : '−'} ${money(Math.abs(p.amount), true)}`.replace(/\s+:/, ':')));
   return [
     `*${doc.shop.name}*`,
     `${tIn(l, 'order_slip')} *#${s.no}* · ${fmtDay(new Date(s.at).toLocaleDateString('en-CA', { timeZone: doc.timezone }))}`,
@@ -171,12 +175,15 @@ export function slipText(doc, url) {
  * known (6 Nov 2026, F10: worked out for the CA to confirm; the total never changes).
  */
 export function slipSumLines(l, s) {
-  const base = [[tIn(l, 'material'), s.material], [tIn(l, 'cutting'), s.cutting]];
-  if (!s.gst) return base;
+  // transport / loading charges after the steel, the round-off last (9 Dec 2026)
+  const base = [[tIn(l, 'material'), s.material], [tIn(l, 'cutting'), s.cutting],
+    ...(s.charges || []).map((c) => [c.kind === 'other' ? c.note || tIn(l, 'chg_other') : tIn(l, `chg_${c.kind}`), c.amount])];
+  const roff = Number(s.round_off) ? [[tIn(l, 'round_off'), Number(s.round_off)]] : [];
+  if (!s.gst) return [...base, ...roff];
   const g = s.gst_split; const half = Math.round((Number(s.gst_pct) / 2) * 100) / 100;
-  if (g?.kind === 'local') return [...base, [tIn(l, 'cgst_line', half), g.cgst], [tIn(l, 'sgst_line', half), g.sgst]];
-  if (g?.kind === 'inter') return [...base, [tIn(l, 'igst_line', s.gst_pct), g.igst]];
-  return [...base, [tIn(l, 'gst_line', s.gst_pct), s.gst_amount]];
+  if (g?.kind === 'local') return [...base, [tIn(l, 'cgst_line', half), g.cgst], [tIn(l, 'sgst_line', half), g.sgst], ...roff];
+  if (g?.kind === 'inter') return [...base, [tIn(l, 'igst_line', s.gst_pct), g.igst], ...roff];
+  return [...base, [tIn(l, 'gst_line', s.gst_pct), s.gst_amount], ...roff];
 }
 /** "Place of supply: Haryana (06) · GST bill (Tally): SRS/26-27/0142" for a GST slip, or ''. */
 export const slipGstNote = (l, s) => (s.gst ? [s.pos_state ? tIn(l, 'doc_pos', `${s.pos_state} (${s.pos_code})`) : null, s.tally_no ? tIn(l, 'doc_tally', s.tally_no) : null].filter(Boolean).join(' · ') : '');
@@ -193,13 +200,13 @@ export function pdfCaption(doc, url) {
  * shop had no way to send it). Same rules as the slip: items, sizes, pieces, the weight from the sizes, material, cutting,
  * GST on a GST bill and the total — never a rate per kg, never the word "kacha". bill = 'pakka' | 'kacha'.
  */
-export function quoteText(o, { bill = 'pakka', lang = 'en', shop = '', gstPct = 18, kachaPct = 10, tz = 'Asia/Kolkata' } = {}) {
+export function quoteText(o, { bill = 'pakka', lang = 'en', shop = '', gstPct = 18, kachaPct = 10, roundTotal = false, tz = 'Asia/Kolkata' } = {}) {
   const l = lang;
   const minInch = o.pricing_rules?.min_inch ?? 1;
   const core = (it) => ({ shape: it.shape, unit: it.unit, d: it.dims, rows: (it.order_item_lengths || []).map((r) => ({ len: r.len ?? '', pcs: r.pcs, cuts: r.cuts ?? '' })),
     rate: Number(it.sell_rate), cutRate: Number(it.cut_rate), density: Number(it.density), aw: null });
   const items = o.order_items.map(core);
-  const T = orderTotals({ items }, 'est', { bill, gstPct, kachaPct, minInch });
+  const T = orderTotals({ items }, 'est', { bill, gstPct, kachaPct, minInch, roundTotal });
   const rows = o.order_items.flatMap((it, k) => {
     const c = calcItem(items[k], 'est', { minInch });
     const size = `${it.shape === 'round' ? 'Ø' : ''}${sizeText(it.dims, it.unit).replace(/ × /g, '×')}`;
@@ -218,6 +225,7 @@ export function quoteText(o, { bill = 'pakka', lang = 'en', shop = '', gstPct = 
     `${tIn(l, 'material')}: ${money(T.matK, true)}`,
     `${tIn(l, 'cutting')}: ${money(T.cutK, true)}`,
     bill === 'pakka' ? `${tIn(l, 'gst_line', T.pct)}: ${money(T.gst, true)}` : null,
+    T.roff ? `${tIn(l, 'round_off')}: ${money(T.roff, true)}` : null,
     `*${tIn(l, bill === 'pakka' ? 'qt_total_gst' : 'total')}: ${money(T.total, true)}*`,
     `_${tIn(l, 'qt_note')}_`,
     tIn(l, 'thanks'),

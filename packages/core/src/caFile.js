@@ -199,12 +199,26 @@ export function cancelledRow(x) {
 }
 
 /**
+ * Steel returned on a GST slip (9 Dec 2026): the CA makes a credit note in Tally (GSTR-1 Table 9B — CDNR to a customer
+ * with a GST no., else CDNUR / the B2C adjustment), in the month of the return. done once its number is typed in the app.
+ *   x: { slip_no, customer, gstin, date (returned on), slip_date, tally_no, kg, taxable, gst, round_off, credit, pos_kind,
+ *        pos, cn_no, cn_date, reason }
+ */
+export function returnRow(x) {
+  const gst = r2(n(x.gst));
+  const split = gstSplit(gst, x.pos_kind);
+  return { ...x, taxable: r2(n(x.taxable)), gst, total: r2(n(x.credit)), need: 'credit_note', done: !!x.cn_no,
+    table: x.gstin && checkGstin(x.gstin).ok ? 'b2b' : 'b2c',
+    cgst: split ? split.cgst : null, sgst: split ? split.sgst : null, igst: split ? split.igst : null };
+}
+
+/**
  * A rough GSTR-3B for the month (the CA files the real one): tax on sales (less credit notes for slips deleted this
- * month after an earlier month's bill), GST on our bills (purchases + claimable expenses − supplier credit notes; bills
+ * month after an earlier month's bill, and for steel returned this month), GST on our bills (purchases + claimable expenses − supplier credit notes; bills
  * from suppliers whose GST no. is cancelled are left out), and what may be left to pay. Also Table 3.2: inter-state
  * sales to people without a GST no., by state.
  */
-export function gst3b({ sales = [], purchases = [], expenses = [], creditNotes = [], cancelled = [] }) {
+export function gst3b({ sales = [], purchases = [], expenses = [], creditNotes = [], cancelled = [], returns = [] }) {
   const add = (t, r, sign = 1) => ({ taxable: r2(t.taxable + sign * n(r.taxable)), igst: r2(t.igst + sign * n(r.igst)), cgst: r2(t.cgst + sign * n(r.cgst)),
     sgst: r2(t.sgst + sign * n(r.sgst)), tax: r2(t.tax + sign * n(r.gst ?? r.tax)) });
   const zero = { taxable: 0, igst: 0, cgst: 0, sgst: 0, tax: 0 };
@@ -212,6 +226,7 @@ export function gst3b({ sales = [], purchases = [], expenses = [], creditNotes =
   for (const r of sales) if (!r.excluded) out = add(out, r);
   let cn = zero;
   for (const c of cancelled) if (c.need === 'credit_note') cn = add(cn, c);
+  for (const r of returns) cn = add(cn, r);   // steel returned on GST slips (credit notes in the month of the return)
   const outNet = add(out, cn, -1);
   let itc = zero; let left = zero;
   for (const r of purchases) { if (r.sup_bad) left = add(left, r); else itc = add(itc, r); }
@@ -241,6 +256,7 @@ export function caChecks(d) {
   const push = (id, tone, items, amount) => { if (items.length) c.push({ id, tone, n: items.length, amount: amount == null ? undefined : r2(amount), items }); };
   const bills = d.bills || [];
   push('tally_cancel', 'bad', (d.cancelled || []).filter((x) => !x.done), (d.cancelled || []).filter((x) => !x.done).reduce((t, x) => t + n(x.total), 0));
+  push('return_cn', 'bad', (d.returns || []).filter((x) => !x.done), (d.returns || []).filter((x) => !x.done).reduce((t, x) => t + n(x.total), 0));
   push('tally_twin', 'bad', d.series?.twins || []);
   push('tally_differs', 'bad', bills.filter((b) => b.tally_no && b.tally_total != null && Math.abs(n(b.tally_total) - n(b.total)) > 1));
   push('sup_gst', 'bad', (d.purchaseBills || []).filter((b) => b.sup_bad), (d.purchaseBills || []).filter((b) => b.sup_bad).reduce((t, b) => t + n(b.gst), 0));

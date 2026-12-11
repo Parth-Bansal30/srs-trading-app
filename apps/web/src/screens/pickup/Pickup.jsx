@@ -1,9 +1,9 @@
 // Pickup: GST bill or No bill (both amounts shown), advance taken off, how it's paid → finish → send slip.
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { finishCalc, finishProblem, calcItem, weightCheck } from '@srs/core';
+import { finishCalc, finishProblem, calcItem, weightCheck, checkCharges, CHARGE_KINDS } from '@srs/core';
 import { t } from '../../lib/i18n.js';
 import { can, company } from '../../lib/session.js';
-import { loadOrderAny, dimText, shapeName } from '../../lib/orders.js';
+import { loadOrderAny, dimText, shapeName, chargeName, roundText } from '../../lib/orders.js';
 import { usesOf, payPatch } from '../../lib/offline/local.js';
 import { loadCatalog } from '../../lib/catalog.js';
 import { useAction } from '../../lib/action.js';
@@ -34,6 +34,7 @@ export function Pickup({ id }) {
   const [where, setWhere, accs] = useWhere(true);
   const [note, setNote] = useState('');
   const [again, setAgain] = useState(false);
+  const [charges, setCharges] = useState([]);   // transport / loading typed at pickup (9 Dec 2026)
   const fin = useAction('finalizeOrder');
   const gstCtx = useGstContext(o?.customer_id, bill === 'pakka' && can('money'));
   useEffect(() => { if (gstCtx?.customer?.dest_state && where2.dest === undefined) setWhere2((w) => ({ ...w, dest: gstCtx.customer.dest_state })); }, [gstCtx]);
@@ -43,12 +44,14 @@ export function Pickup({ id }) {
   const load = () => Promise.all([loadOrderAny(id), loadCatalog(true)]).then(([x, c]) => { setO(x); setCat(c); }).catch(() => setO(null));
   useEffect(() => { load(); }, [id]);
 
+  const ch = checkCharges(charges);
   const calc = useMemo(() => {
     if (!o || !cat) return null;
-    const base = { order: { items: o.order_items.map(coreItem) }, advance: o.advance, payMode: mode, paid,
-      gstPct: Number(cat.settings.gst_pct), kachaPct: Number(cat.settings.kacha_pct), minInch: o.pricing_rules?.min_inch ?? cat.settings.min_inch };
+    const base = { order: { items: o.order_items.map(coreItem), charges: ch.ok ? ch.list : [] }, advance: o.advance, payMode: mode, paid,
+      gstPct: Number(cat.settings.gst_pct), kachaPct: Number(cat.settings.kacha_pct), minInch: o.pricing_rules?.min_inch ?? cat.settings.min_inch,
+      roundTotal: cat.settings.round_total === true };
     return { pakka: finishCalc({ ...base, bill: 'pakka' }), kacha: finishCalc({ ...base, bill: 'kacha' }), chosen: bill ? finishCalc({ ...base, bill }) : null };
-  }, [o, cat, bill, mode, paid]);
+  }, [o, cat, bill, mode, paid, JSON.stringify(ch)]);
 
   const nowPaid = calc?.chosen?.paidNow || 0;
   useEffect(() => { if (nowPaid !== payAmt) setPayAmt(nowPaid); }, [nowPaid]);
@@ -56,17 +59,18 @@ export function Pickup({ id }) {
   if (!o || o.status !== 'weighed') { go(o ? `/slip/${o.id}` : '/slips'); return null; }
 
   const f = calc.chosen;
-  const problem = f ? finishProblem(f) : 'choose_bill';
+  const problem = !ch.ok ? ch.problem : f ? finishProblem(f) : 'choose_bill';
   const placeBad = !problem && f.paidNow > 0 ? whereProblem(where, f.paidNow, accs) : null;
   const cashBad = !problem && !placeBad && f.paidNow > 0 && rule.blocked ? 'cash_t' : null;   // the ₹2 lakh rule (F8)
   const submit = async (share) => {
     try {
-      const r = await fin.run({ order_id: o.id, bill, pay_mode: f.mode, paid: f.mode === 'part' ? Number(paid) : undefined, note, ...(f.paidNow > 0 ? { ...pickupPay(whereArgs(where, f.paidNow)), ...rule.args } : {}),
+      const r = await fin.run({ order_id: o.id, bill, pay_mode: f.mode, paid: f.mode === 'part' ? Number(paid) : undefined, note, charges: ch.list, ...(f.paidNow > 0 ? { ...pickupPay(whereArgs(where, f.paidNow)), ...rule.args } : {}),
         ...(bill === 'pakka' ? { gst_delivery: o.direct_purchase_id ? 'direct' : where2.delivery, ...(where2.dest ? { gst_dest: where2.dest } : {}) } : {}) }, {
         // without internet: kept on this phone; the slip shows as finished (the server works the bill out again when it arrives)
         local: { meta: { uses: usesOf(o.id), slipNo: o.slip_no, customer: o.customers?.name, patch: {
           bill_type: bill, in_khata: f.due > 0, payment: payPatch(f.paidNow, whereArgs(where, f.paidNow), accs),
-          totals: { total_amount: f.T.total, material_amount: f.T.matK, cutting_amount: f.T.cutK, gst_amount: f.T.gst, gst_pct: f.T.pct, total_weight: f.T.wt },
+          totals: { total_amount: f.T.total, material_amount: f.T.matK, cutting_amount: f.T.cutK, gst_amount: f.T.gst, gst_pct: f.T.pct, total_weight: f.T.wt,
+            charges: ch.list, charges_amount: f.T.chg, round_off: f.T.roff },
         } } },
       });
       if (f.paidNow > 0) moneySaved({ amount: f.paidNow, customer: o.customers?.name, slipNo: o.slip_no, account: whereLabel(where, accs), balance: f.due > 0 ? f.due : 0 });
@@ -89,6 +93,7 @@ export function Pickup({ id }) {
       <TopBar title={t('pickup_title')} sub={`#${o.slip_no} · ${o.customers?.name} · ${kg(o.order_items.reduce((a, i) => a + Number(i.actual_weight || 0), 0))}`} />
       <div class="page" style="padding-bottom:130px">
         <Weighed o={o} onAgain={() => setAgain(true)} />
+        <Charges list={charges} onChange={setCharges} />
         <div class="q">{t('bill_q')}</div>
         <div class="row" style="gap:10px;align-items:stretch">
           <Opt id="pakka" label={t('bill_gst_short')} sub={t('incl_gst', Number(cat.settings.gst_pct))} c={calc.pakka} />
@@ -99,7 +104,9 @@ export function Pickup({ id }) {
           <div class="card" style="margin-top:14px;padding:6px 16px">
             <L a={t('material')} b={money(f.T.matK, true)} />
             <L a={t('cutting')} b={money(f.T.cutK, true)} />
+            {ch.list.map((c) => <L a={chargeName(c)} b={money(c.amount, true)} />)}
             {bill === 'pakka' && <L a={t('gst_line', f.T.pct)} b={money(f.T.gst, true)} />}
+            {f.T.roff !== 0 && <L a={t('round_off')} b={roundText(f.T.roff)} />}
             <L a={<b>{t('total')}</b>} b={<b>{money(f.T.total, true)}</b>} top />
             {f.A > 0 && <L a={t('adv_less')} b={<span style="color:var(--ok)">− {money(f.A, true)}</span>} />}
             <div class="row collect"><span>{t('to_collect')}</span><span class="num">{money(f.B, true)}</span></div>
@@ -132,13 +139,39 @@ export function Pickup({ id }) {
       </div>
       <WeighAgainSheet o={again ? o : null} onClose={() => setAgain(false)} onDone={() => { setAgain(false); go(`/slip/${o.id}`); }} />
       <div class="dock">
-        {problem || placeBad || cashBad ? <button class="btn btn-block btn-ghost" disabled>{t(placeBad || cashBad || (problem === 'need_part' ? 'need_part' : 'choose_bill'))}</button> : (
+        {problem || placeBad || cashBad ? <button class="btn btn-block btn-ghost" disabled>{t(placeBad || cashBad || (['need_part', 'charge_name', 'charge_amount', 'charge_many'].includes(problem) ? problem : 'choose_bill'))}</button> : (
           <div class="row">
             <button class="btn btn-ghost" disabled={fin.busy} onClick={() => submit(false)}>{t('finish_only')}</button>
             <button class="btn btn-accent grow" disabled={fin.busy} onClick={() => submit(true)}><Icon name="MessageCircle" size={20} stroke={2.4} />{t('finish_share')}</button>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Transport / loading (hamali) / another charge on this slip (9 Dec 2026) — optional, added with one tap. On a GST bill they
+ * carry GST like the steel; the no-bill % is never added on them.
+ */
+function Charges({ list, onChange }) {
+  const set = (k, patch) => onChange(list.map((c, i) => (i === k ? { ...c, ...patch } : c)));
+  return (
+    <div class="pu-charges">
+      {list.length > 0 && <div class="lbl" style="margin:0 0 6px">{t('chg_title')}</div>}
+      {list.map((c, k) => (
+        <div class="row pu-chg">
+          {c.kind === 'other'
+            ? <input class="textarea pu-chg-name" value={c.note} maxLength={60} placeholder={t('chg_other_ph')} onInput={(e) => set(k, { note: e.currentTarget.value })} />
+            : <span class="pu-chg-kind grow">{chargeName(c)}</span>}
+          <div class="field pu-chg-amt"><span class="faint">₹</span><input inputmode="decimal" value={c.amount} placeholder="0"
+            onInput={(e) => set(k, { amount: e.currentTarget.value.replace(/[^\d.]/g, '') })} /></div>
+          <button class="round" aria-label={t('remove')} onClick={() => onChange(list.filter((_, i) => i !== k))}><Icon name="X" size={16} /></button>
+        </div>
+      ))}
+      {list.length < 10 && <div class="row pu-chg-add">
+        {CHARGE_KINDS.filter((kind) => kind === 'other' || !list.some((c) => c.kind === kind)).map((kind) => <button class="chip" onClick={() => onChange([...list, { kind, amount: '', note: '' }])}><Icon name="Plus" size={14} stroke={2.6} />{t(`chg_${kind}`)}</button>)}
+      </div>}
     </div>
   );
 }

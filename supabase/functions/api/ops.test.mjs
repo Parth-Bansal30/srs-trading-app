@@ -173,6 +173,94 @@ test('finalizeOrder: totals and khata flag exactly as @srs/core finishCalc', asy
   }
 });
 
+test('finalizeOrder (9 Dec 2026): transport + loading carry GST, the total goes to the rupee when the shop rounds', async () => {
+  const charges = [{ kind: 'transport', amount: '300' }, { kind: 'loading', amount: 50.5 }, { kind: 'other', amount: '' }];
+  const rounding = { settings: { ...pricingCtx.settings, round_total: true } };
+  const { ops, last } = fakeDb({ orderContext: rounding });
+  const res = await ops.finalizeOrder(owner, { order_id: ORDER, bill: 'pakka', pay_mode: 'later', charges }, 'k', 'h');
+  const f = last('api_finalize_order').p_final;
+  const ref = core.finishCalc({ order: { items: weighedItems.map(coreItemFromDb), charges: [{ kind: 'transport', amount: 300 }, { kind: 'loading', amount: 50.5 }] },
+    advance: 500, bill: 'pakka', payMode: 'later', gstPct: 18, kachaPct: 10, minInch: 1, roundTotal: true });
+  assert.deepEqual(f.charges, [{ kind: 'transport', amount: 300 }, { kind: 'loading', amount: 50.5 }], 'empty lines dropped, amounts as numbers');
+  assert.equal(f.round_total, true);
+  assert.equal(f.totals.charges, 350.5);
+  assert.ok(Number.isInteger(f.totals.total) && Math.abs(f.totals.round_off) <= 0.5);
+  assert.equal(f.totals.total, ref.T.total);
+  assert.equal(Math.round((f.totals.material + f.totals.cutting + f.totals.charges + f.totals.gst + f.totals.round_off) * 100), Math.round(f.totals.total * 100));
+  assert.equal(f.totals.gst, core.r2(((f.totals.base + 350.5) * 18) / 100), 'GST on the steel and the charges');
+  assert.equal(res.breakdown.charges, 350.5);
+  // the shop doesn't round: no round-off, the exact total
+  const { ops: o2, last: l2 } = fakeDb();
+  await o2.finalizeOrder(owner, { order_id: ORDER, bill: 'kacha', pay_mode: 'later', charges: [{ kind: 'transport', amount: 200 }] }, 'k', 'h');
+  const g = l2('api_finalize_order').p_final;
+  assert.equal(g.round_total, false); assert.equal(g.totals.round_off, 0); assert.equal(g.totals.charges, 200);
+  assert.equal(g.totals.total, core.r2(g.totals.material + g.totals.cutting + 200), 'no-bill: no % on the charge');
+  await rejects(ops.finalizeOrder(owner, { order_id: ORDER, bill: 'pakka', pay_mode: 'later', charges: [{ kind: 'other', amount: 40 }] }, 'k', 'h'), 400, 'charge_name');
+  await rejects(ops.finalizeOrder(owner, { order_id: ORDER, bill: 'pakka', pay_mode: 'later', charges: [{ kind: 'transport', amount: -1 }] }, 'k', 'h'), 400, 'charge_amount');
+});
+
+test('settleBalance (9 Dec 2026): owners only, never more than the khata shows as left, a reason always', async () => {
+  const calls = [];
+  const O1 = '30000000-0000-4000-8000-0000000000a1', O2 = '30000000-0000-4000-8000-0000000000a2';
+  const raw = { timezone: 'Asia/Kolkata', settings: {}, customers: [{ id: CUST, name: 'Rana Tools', phone: null, active: true }],
+    orders: [{ id: O1, slip_no: '1034', customer_id: CUST, status: 'done', bill: 'pakka', in_khata: true, total: 3094.96, done_at: '2026-09-05T06:00:00Z' },
+      { id: O2, slip_no: '1035', customer_id: CUST, status: 'done', bill: 'kacha', in_khata: true, total: 500, done_at: '2026-09-06T06:00:00Z' }],
+    payments: [{ id: 'p1', customer_id: CUST, order_id: O1, amount: 3090, mode: 'Cash', kind: 'pickup', side: null, at: '2026-09-05T06:00:00Z' }],
+    old_dues: [], last_reminders: [] };
+  const rpc = async (fn, args) => { calls.push({ fn, args }); return fn === 'api_khata_data' ? structuredClone(raw) : { payment_id: 'x', amount: args.p_amount }; };
+  const { ops } = makeOps({ core, rpc, companySettings: async () => ({}), askModel: null });
+  const accounts = { id: 'p-acc', company_id: 'c1', perms: core.ROLE_PRESETS.accounts() };
+  await rejects(ops.settleBalance(accounts, { customer_id: CUST, order_id: O1, amount: 4.96, note: 'paise' }, 'k', 'h'), 403);
+  await rejects(ops.settleBalance(sales, { customer_id: CUST, order_id: O1, amount: 4.96, note: 'paise' }, 'k', 'h'), 403);
+  await rejects(ops.settleBalance(owner, { customer_id: CUST, order_id: O1, amount: 4.96, note: ' ' }, 'k', 'h'), 400);
+  await rejects(ops.settleBalance(owner, { customer_id: CUST, order_id: O1, amount: 5, note: 'paise' }, 'k', 'h'), 400, 'settle_too_much');
+  await rejects(ops.settleBalance(owner, { customer_id: CUST, side: 'both', amount: 5, note: 'x' }, 'k', 'h'), 400);
+  assert.ok(!calls.some((c) => c.fn === 'api_settle_balance'), 'nothing saved yet');
+  await ops.settleBalance(owner, { customer_id: CUST, order_id: O1, amount: 4.96, note: 'Small balance left' }, 'k', 'h');
+  const a = calls.at(-1).args;
+  assert.deepEqual([calls.at(-1).fn, a.p_order, a.p_side, a.p_amount, a.p_note], ['api_settle_balance', O1, null, 4.96, 'Small balance left']);
+  await ops.settleBalance(owner, { customer_id: CUST, side: 'kacha', amount: 500, note: 'Old one, let go' }, 'k', 'h');
+  assert.deepEqual([calls.at(-1).args.p_order, calls.at(-1).args.p_side], [null, 'kacha']);
+  const noKacha = { ...owner, perms: { ...owner.perms, kacha: false } };
+  await rejects(ops.settleBalance(noKacha, { customer_id: CUST, side: 'kacha', amount: 5, note: 'x' }, 'k', 'h'), 403);
+});
+
+test('returns (9 Dec 2026): worked out again from the database\'s own slip; khata + money people; cancel is the owner\'s', async () => {
+  const calls = [];
+  const O = '30000000-0000-4000-8000-0000000000b1', IT = '40000000-0000-4000-8000-0000000000b1', RID = '50000000-0000-4000-8000-0000000000b1';
+  let status = 'done';
+  const rpc = async (fn, args) => { calls.push({ fn, args });
+    if (fn === 'api_return_context') return { order: { id: O, slip_no: '12', status, bill: 'pakka', gst_pct: 18, kacha_pct: 10, total: 8850 }, round_total: true,
+      items: [{ id: IT, grade: 'EN8', shape: 'round', unit: 'mm', dims: ['32'], rate: '75', kg: '100', returned: '20', stock_item_id: null }] };
+    return { return_id: RID }; };
+  const { ops } = makeOps({ core, rpc, companySettings: async () => ({}), askModel: null });
+  const ctx = await ops.returnContext(owner, { order_id: O });
+  assert.deepEqual([ctx.items[0].kg, ctx.items[0].returned, ctx.items[0].left], [100, 20, 80]);
+  await rejects(ops.returnSale(sales, { order_id: O, lines: [{ item_id: IT, kg: 5 }], reason: 'x' }, 'k', 'h'), 403);
+  await rejects(ops.returnSale(owner, { order_id: O, lines: [{ item_id: IT, kg: 5 }], reason: ' ' }, 'k', 'h'), 400);
+  await rejects(ops.returnSale(owner, { order_id: O, lines: [{ item_id: IT, kg: 80.5 }], reason: 'Extra' }, 'k', 'h'), 400, 'ret_kg');
+  await rejects(ops.returnSale(owner, { order_id: O, lines: [], reason: 'Extra' }, 'k', 'h'), 400, 'ret_none');
+  // 12.5 kg × 75 = 937.50, less 37.50 → 900 + GST 162 = 1,062
+  await ops.returnSale(owner, { order_id: O, lines: [{ item_id: IT, kg: '12.5' }], less: '37.5', reason: 'Wrong size' }, 'k', 'h');
+  const p = calls.at(-1).args.p;
+  assert.equal(calls.at(-1).fn, 'api_return_sale');
+  assert.deepEqual([p.kg, p.material, p.less, p.gst, p.credit, p.round_off, p.round_total], [12.5, 937.5, 37.5, 162, 1062, 0, true]);
+  assert.deepEqual(p.lines, [{ item_id: IT, kg: 12.5, value: 937.5 }]);
+  assert.deepEqual(p.basis, { returned: { [IT]: 20 } });
+  status = 'weighed';
+  await rejects(ops.returnSale(owner, { order_id: O, lines: [{ item_id: IT, kg: 1 }], reason: 'x' }, 'k', 'h'), 409, 'not_done');
+  const accounts = { id: 'p-acc', company_id: 'c1', perms: core.ROLE_PRESETS.accounts() };
+  await rejects(ops.returnCancel(accounts, { return_id: RID, reason: 'wrong' }, 'k', 'h'), 403);
+  await ops.returnCancel(owner, { return_id: RID, reason: 'wrong slip' }, 'k', 'h');
+  assert.equal(calls.at(-1).fn, 'api_return_cancel');
+  await ops.returnCn(accounts, { return_id: RID, cn_no: ' CN/7 ', cn_date: '2026-12-10' }, 'k', 'h');
+  assert.deepEqual([calls.at(-1).args.p_no, calls.at(-1).args.p_date], ['CN/7', '2026-12-10']);
+  await ops.returnCn(owner, { return_id: RID, cn_no: '' }, 'k', 'h');
+  assert.deepEqual([calls.at(-1).args.p_no, calls.at(-1).args.p_date], [null, null]);
+  const { READ_OPS } = await import('./ops.js');
+  assert.ok(READ_OPS.has('returnContext') && !READ_OPS.has('returnSale'));
+});
+
 test('finalizeOrder: refusals', async () => {
   const { ops } = fakeDb();
   await rejects(ops.finalizeOrder(sales, { order_id: ORDER, bill: 'kacha', pay_mode: 'now', pay_method: 'Cash' }, 'k', 'h'), 403);
@@ -384,7 +472,7 @@ test('reminders: only old dues are proposed, message rebuilt on the server, neve
 });
 
 // ---------- slips and statements for the customer ----------
-function docDb({ bill = 'pakka', upi = { id: 'srs.sample@upi', name: 'SRS Trading' }, showWeight = true, paidSlip = false } = {}) {
+function docDb({ bill = 'pakka', upi = { id: 'srs.sample@upi', name: 'SRS Trading' }, showWeight = true, paidSlip = false, slipInKhata = false } = {}) {
   const calls = [];
   const header = {
     shop: { name: 'SRS Trading', address: 'Shop 12, Steel Market, New Delhi 110001', phone: '90000 00100', gstin: '07AAACE1234F1Z8', city: 'New Delhi' },
@@ -416,6 +504,11 @@ function docDb({ bill = 'pakka', upi = { id: 'srs.sample@upi', name: 'SRS Tradin
     if (fn === 'api_doc_header') return structuredClone(header);
     if (fn === 'api_khata_data') {
       const kk = structuredClone(khata);
+      if (slipInKhata) {   // this slip is in the khata; the ₹15,000 khata payment clears #1034 first, then ₹2,549.40 goes on this one
+        kk.orders.push({ id: ORDER, slip_no: '1061', customer_id: CUST, status: 'done', bill: 'pakka', in_khata: true, total: 3719.01, done_at: '2026-09-28T06:12:00Z' });
+        kk.payments.push({ id: 'p8', customer_id: CUST, order_id: ORDER, amount: 2000, mode: 'UPI', kind: 'advance', side: null, note: null, at: '2026-09-26T08:00:00Z' });
+        kk.payments[0].at = '2026-09-29T08:00:00Z';
+      }
       if (paidSlip) {
         kk.orders.push({ id: 'o3', slip_no: '1050', customer_id: CUST, status: 'done', bill: 'pakka', in_khata: false, total: 2000, done_at: '2026-09-20T06:00:00Z' });
         kk.payments.push({ id: 'p9', customer_id: CUST, order_id: 'o3', amount: 2000, mode: 'Cash', kind: 'pickup', side: 'pakka', note: null, at: '2026-09-20T06:00:00Z' });
@@ -450,6 +543,16 @@ test('slipDoc: the customer copy has totals, paid and balance — never rates, n
   assert.ok(!/kacha|sell_rate|cut_rate|rate/i.test(text), text);
   const s = last('api_save_doc');
   assert.equal(s.p_kind, 'slip'); assert.equal(s.p_send, true); assert.equal(s.p_no_bill, false); assert.equal(s.p_lang, 'hi');
+});
+
+test('slipDoc (9 Dec 2026): khata payments set against the slip — its balance is the khata\'s, never more', async () => {
+  const { ops } = docDb({ slipInKhata: true });
+  const d = (await ops.slipDoc(owner, { order_id: ORDER, send: true }, 'k', 'h')).doc;
+  // ₹15,000 into the khata: #1034 (12,450.60) first, the other 2,549.40 on this slip; 3,719.01 − 2,000 − 1,719.01 = 0
+  assert.equal(d.slip.balance, 0);
+  assert.equal(d.slip.paid, 3719.01);
+  assert.deepEqual(d.slip.payments.at(-1), { at: null, amount: 1719.01, mode: 'Adjust', kind: 'from_khata' });
+  assert.equal(d.upi, null, 'nothing left to pay → no QR');
 });
 
 test('slipDoc shop copy (13 Nov 2026): the rates and each line\'s cutting, never saved or sent', async () => {
@@ -1230,6 +1333,23 @@ test('GST for the CA (F10): the month\'s registers add up to the slips; the Tall
 });
 
 
+test('GST for the CA (9 Dec 2026): transport on a slip is shared over its steel; the round-off sits on the last row; all adds up', async () => {
+  const it = (id, kg, rate, hsn) => ({ id, grade_code: 'EN8', shape: 'round', unit: 'mm', dims: ['40'], sell_rate: rate, cut_rate: 0, density: 7850, actual_weight: kg,
+    by_weight: true, lengths: [], hsn_now: hsn, hsn_checked_now: true });
+  // steel 7,400 + 3,000 = 10,400, transport 520 → GST 18% on 10,920 = 1,965.60 → 12,885.60 → 12,886 (+0.40)
+  const rpc = async (fn) => (fn === 'api_gst_month' ? { shop: { name: 'Test Steels', gstin: '07AABCS1429B1ZW', state: '07' }, settings: { gst_pct: 18, min_inch: 1 },
+    slips: [{ id: 's1', slip_no: 801, date: '2026-12-02', customer: 'Laxmi', gstin: '07AABCS1429B1ZW', gst_pct: 18, base: 10400, charges: 520, round_off: 0.4,
+      gst: 1965.6, total: 12886, status: 'done', has_address: true, gst_details: null, items: [it('a', 100, 74, '7214'), it('b', 30, 100, '7228')] }] } : {});
+  const { ops } = makeOps({ core, rpc, companySettings: async () => ({}), askModel: null });
+  const m = await ops.gstMonth(owner, { month: '2026-12' });
+  assert.deepEqual(m.sales.map((r) => r.taxable), [7770, 3150], 'transport shared by value: 520 × 7400/10400 = 370, the rest 150');
+  assert.deepEqual(m.sales.map((r) => r.round_off), [0, 0.4]);
+  assert.equal(m.sales_totals.taxable, 10920);
+  assert.equal(m.sales_totals.total, 12886, 'the register equals the slip (Tally bill) total');
+  assert.equal(m.matches_day_book, true);
+  assert.equal(m.hsn.totals.all.taxable, 10920);
+});
+
 test('CA file v2: the Tally total and credit notes go to the database; GST bills say where each stands; the month follows the rules', async () => {
   const calls = [];
   const day = (d) => `2026-10-${String(d).padStart(2, '0')}`;
@@ -1321,20 +1441,26 @@ test('the Day book (step 11): periods checked, the server gathers, @srs/core sum
   const rpc = async (fn, args) => {
     calls.push({ fn, args });
     if (fn === 'api_day_book') return { kacha: true,
-      slips: [{ id: 's1', slip_no: 'A-1', customer: 'Sharma Engg', bill: 'pakka', total: '11800', gst: '1800', kg: '100', day: args.p_from, paid: '5000', cost: '8000',
+      slips: [{ id: 's1', slip_no: 'A-1', customer: 'Sharma Engg', customer_id: 'cu1', bill: 'pakka', total: '11800', gst: '1800', kg: '100', day: args.p_from, paid: '5000', cost: '8000',
         items: [{ g: 'EN8', sh: 'round', d: ['40'], u: 'mm', kg: '100' }] },
       { id: 's2', slip_no: 'A-2', customer: 'Gupta Iron', bill: 'kacha', total: '5000', gst: '0', kg: '60', day: args.p_from, paid: '5000', cost: null, items: [] }],
       prev: { total: 10000, slips: 1 }, money_in: [{ mode: 'Cash', amount: '5000' }, { mode: 'UPI', amount: '5000' }],
       money_out: [{ kind: 'expense', category: 'Tea', amount: '200', cash: true, gst: 0 }, { kind: 'owner', category: 'Home', amount: '1000', cash: true }],
       bought: [{ id: 'b1', supplier: 'P K Steel', bill: 'pakka', total: '11800', gst: '1800', kg: '200', left: '11800' }], to_pay: { amount: 11800, bills: 1 } };
     if (fn === 'api_sales_days') return [{ day: '2026-10-01', total: '1000', slips: 1 }, { day: '2026-10-02', total: '4000', slips: 3 }];
+    // 9 Dec 2026: Sharma also paid ₹2,000 into his khata — the slip's "left" is the khata's (6,800 → 4,800)
+    if (fn === 'api_khata_data') return { orders: [{ id: 's1', slip_no: 'A-1', customer_id: 'cu1', status: 'done', bill: 'pakka', in_khata: true, total: 11800, done_at: '2026-10-05T06:00:00Z' }],
+      payments: [{ id: 'q1', customer_id: 'cu1', order_id: 's1', amount: 5000, mode: 'Cash', kind: 'pickup', side: null, at: '2026-10-05T06:00:00Z' },
+        { id: 'q2', customer_id: 'cu1', order_id: null, amount: 2000, mode: 'UPI', kind: 'khata', side: 'pakka', at: '2026-10-07T06:00:00Z' }], old_dues: [] };
     if (fn === 'api_stock_on') return [{ material_id: 'm1', code: 'EN8', shape: 'round', then: '500', in: '200', out: '100', now: '450', cost: null }];
     return null;
   };
   const { ops } = makeOps({ core, rpc, companySettings: async () => ({}), askModel: null });
   const d = await ops.dayBook(owner, { kind: 'month', at: '2026-10-15' });
-  assert.deepEqual([calls.at(-1).args.p_from, calls.at(-1).args.p_to, calls.at(-1).args.p_prev_from, calls.at(-1).args.p_prev_to], ['2026-10-01', '2026-10-31', '2026-09-01', '2026-09-30']);
-  assert.deepEqual([d.summary.sales.total, d.summary.sales.gst_bills, d.summary.sales.no_bill, d.summary.sales.left], [16800, 11800, 5000, 6800]);
+  const dbk = calls.filter((x) => x.fn === 'api_day_book').at(-1).args;
+  assert.deepEqual([dbk.p_from, dbk.p_to, dbk.p_prev_from, dbk.p_prev_to], ['2026-10-01', '2026-10-31', '2026-09-01', '2026-09-30']);
+  assert.deepEqual([d.summary.sales.total, d.summary.sales.gst_bills, d.summary.sales.no_bill, d.summary.sales.left], [16800, 11800, 5000, 4800]);
+  assert.equal(d.slips[0].paid, 7000, 'paid on the slip + the khata payment set against it');
   assert.deepEqual([d.summary.profit.amount, d.summary.profit.known, d.summary.profit.unknown], [2000, 1, 1], 'rough profit only where the cost is known');
   assert.deepEqual([d.summary.money_out.total, d.summary.money_out.home, d.summary.change], [200, 1000, 68], 'taken home is not a shop expense');
   assert.equal(d.summary.gst.to_pay, 0);

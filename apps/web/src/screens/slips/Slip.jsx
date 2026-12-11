@@ -1,10 +1,12 @@
 // One slip: items, weights, amounts, money taken — and the next step for its stage.
 import { GstCard } from '../../ui/gst/GstCard.jsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { r2, calcItem, weightCheck } from '@srs/core';
+import { r2, calcItem, weightCheck, slipKhataShare } from '@srs/core';
 import { t } from '../../lib/i18n.js';
 import { can, company } from '../../lib/session.js';
-import { loadOrderAny, dimText, lengthsText, shapeName, totalPcs } from '../../lib/orders.js';
+import { loadOrderAny, dimText, lengthsText, shapeName, totalPcs, chargeName, roundText } from '../../lib/orders.js';
+import { SettleSheet } from '../../ui/money/SettleSheet.jsx';
+import { ReturnSheet, ReturnsList, loadReturns } from './Returns.jsx';
 import { outboxVersion } from '../../lib/offline/outbox.js';
 import { usesOf, payPatch } from '../../lib/offline/local.js';
 import { online } from '../../lib/net.js';
@@ -32,7 +34,7 @@ import { fixPreset, canFixDay } from '../../lib/expenses.js';
 import '../docs/docs-screens.css';
 import './slips.css';
 
-const KIND_WORD = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund', transfer: 'kind_transfer', reversal: 'kind_reversal' };
+const KIND_WORD = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund', transfer: 'kind_transfer', reversal: 'kind_reversal', discount: 'kind_discount', return: 'kind_return' };
 
 export function Slip({ id }) {
   const [o, setO] = useState(undefined);
@@ -45,15 +47,27 @@ export function Slip({ id }) {
   const [stock, setStock] = useState(null);      // to show / change which stock each item comes from
   const [pickFor, setPickFor] = useState(null);  // item whose stock is being changed
   const [fix, setFix] = useState(null);          // "wrong account?" for a payment
+  // a finished slip in the khata: what the khata has set against it (9 Dec 2026 — khata payments clear the oldest slips
+  // first, so the slip must not ask for money the khata already shows as paid). null = not in the khata / not known.
+  const [share, setShare] = useState(null);
+  const [returns, setReturns] = useState(null);   // steel that came back on this slip (9 Dec 2026)
   const tz = company.value?.timezone;
-  const load = () => loadOrderAny(id).then((x) => {
+  const load = () => {
+    // the slip's returns are read at the same time as the slip (both show together after a change)
+    const rets = can('money') && can('khata') ? loadReturns(id).catch(() => null) : Promise.resolve(null);
+    return loadOrderAny(id).then((x) => {
     setO(x);
+    if (x?.status === 'done' && x.in_khata && !x.local && can('money') && online.value) {
+      call('khata', { customer_id: x.customer_id }).then(([k]) => setShare(slipKhataShare(k?.entries, x.id, x.paid))).catch(() => setShare(null));
+    } else setShare(null);
+    rets.then((r) => setReturns(x?.status === 'done' && !x.local ? r : null));
     if (x?.local) { setReq(null); return; }   // made on this phone, not sent yet
     if (x?.status === 'deleted' && x.deleted_by) db.from('people').select('display_name').eq('id', x.deleted_by).maybeSingle().then(({ data }) => setDeleter(data?.display_name || '')).catch(() => {});
     if (x && x.status !== 'deleted' && can('delete')) call('deletedSlips', { order_id: x.id }).then((r) => setReq(r.requests?.[0] || null)).catch(() => {});
     else setReq(null);
     if (x && (x.order_items.some((i) => i.stock_item_id) || ['estimate', 'accepted'].includes(x.status))) loadStock(true).then(setStock).catch(() => {});
   }).catch(() => setO(null));
+  };
   useEffect(() => { load(); }, [id, outboxVersion.value]);
   // from the customer's account ("Give this advance back"): open the return / move sheet once the slip is here
   const wantAdjust = useRef(route.value.query.adjust === '1');
@@ -90,7 +104,7 @@ export function Slip({ id }) {
   const direct = !!o.direct_purchase_id;   // a delivery straight to a customer (5 Nov 2026): no weighing, no stock
   const reweigh = net && !direct && o.status === 'weighed' && (can('weigh') || can('money'));
   const pickItem = pickFor && o.order_items.find((i) => i.id === pickFor);
-  const due = o.status === 'done' ? Math.max(0, r2(Number(o.total_amount) - o.paid)) : 0;
+  const due = o.status !== 'done' ? 0 : share ? share.due : Math.max(0, r2(Number(o.total_amount) - o.paid));
 
   return (
     <>
@@ -178,12 +192,21 @@ export function Slip({ id }) {
           <div class="card" style="margin-top:12px;padding:6px 16px">
             <Line a={t('material')} b={money(o.material_amount, true)} />
             <Line a={t('cutting')} b={money(o.cutting_amount, true)} />
+            {(o.charges || []).map((c) => <Line a={chargeName(c)} b={money(c.amount, true)} />)}
             {o.bill_type === 'pakka' && <Line a={t('gst_line', Number(o.gst_pct))} b={money(o.gst_amount, true)} />}
+            {Number(o.round_off) !== 0 && <Line a={t('round_off')} b={roundText(o.round_off)} />}
             <Line a={<b>{t('total')}</b>} b={<b>{money(o.total_amount, true)}</b>} top />
-            <Line a={t('paid_so_far')} b={money(o.paid, true)} />
-            {Number(o.total_amount) - o.paid > 0 && <Line a={<b style="color:var(--bad)">{t('bal_to_pay')}</b>} b={<b style="color:var(--bad)">{money(Number(o.total_amount) - o.paid, true)}</b>} />}
+            <Line a={share?.fromKhata > 0 ? t('paid_on_slip') : t('paid_so_far')} b={money(o.paid, true)} />
+            {share?.fromKhata > 0 && <Line a={t('paid_from_khata')} b={money(share.fromKhata, true)} />}
+            {o.status === 'done' && due > 0 && <Line a={<b style="color:var(--bad)">{t('bal_to_pay')}</b>} b={<b style="color:var(--bad)">{money(due, true)}</b>} />}
+            {o.status === 'done' && share && due <= 0 && <Line a={<b style="color:var(--ok)">{t('slip_paid_full')}</b>} b={<Icon name="CircleCheck" size={18} style="color:var(--ok)" />} />}
+            {o.status === 'done' && due > 0 && net && can('delete') && can('khata') && <button class="link" style="min-height:36px;font-size:13.5px" onClick={() => setSheet('settle')}>
+              <Icon name="BadgePercent" size={15} />{t('st_btn')}</button>}
           </div>
         )}
+        {o.status === 'done' && net && can('money') && can('khata') && (
+          <button class="link" style="margin-top:8px" onClick={() => setSheet('return')}><Icon name="PackageOpen" size={15} />{t('ret_btn')}</button>)}
+        <ReturnsList list={returns} onChanged={(msg) => { load(); if (msg) toast(msg); }} />
 
         {can('money') && (
           <>
@@ -192,7 +215,7 @@ export function Slip({ id }) {
               {o.payments.length === 0 ? <div class="li muted">{t('no_payments')}</div> : o.payments.map((p) => (
                 <div class="li" style={p.reversed ? 'opacity:.5' : ''}>
                   <div class={`iconbox tone-${Number(p.amount) < 0 ? 'bad' : 'ok'}`}><Icon name={p.mode === 'Adjust' ? 'RefreshCw' : modeIcon(p.mode)} size={18} /></div>
-                  <div class="grow"><div class="t">{t(KIND_WORD[p.kind] || p.kind)} · {p.mode === 'Adjust' ? '—' : modeText(p.mode)}{p.pending && <span class="faint" style="font-weight:600"> · <Icon name="CloudUpload" size={12} /> {t('off_waiting')}</span>}</div>
+                  <div class="grow"><div class="t">{p.kind === 'reversal' && o.payments.find((x) => x.id === p.reverses_payment_id)?.kind === 'return' ? t('doc_return_cancelled') : t(KIND_WORD[p.kind] || p.kind)} · {p.mode === 'Adjust' ? '—' : modeText(p.mode)}{p.pending && <span class="faint" style="font-weight:600"> · <Icon name="CloudUpload" size={12} /> {t('off_waiting')}</span>}</div>
                     {p.payment_parts?.length > 0 && <div class="s">{p.payment_parts.map((x) => `${accName({ ...x.money_accounts })}${p.payment_parts.length > 1 ? ` ${money(Math.abs(x.amount))}` : ''}${x.method ? ` (${x.method})` : ''}`).join(' · ')}</div>}
                     <div class="s">{shortDate(p.received_at, tz)} · {time(p.received_at, tz)}{p.note ? ` · ${p.note}` : ''}</div>
                     {net && can('expenses') && !p.reversed && Number(p.amount) > 0 && p.payment_parts?.length === 1 && canFixDay(p.received_at) && (
@@ -237,6 +260,10 @@ export function Slip({ id }) {
       <AcceptSheet open={sheet === 'accept'} o={o} onClose={() => setSheet(null)} onDone={() => done(t('accepted_msg', o.slip_no))} />
       <AdvanceSheet open={sheet === 'advance'} o={o} onClose={() => setSheet(null)} onDone={() => done()} />
       <AdjustSheet open={sheet === 'adjust'} o={o} extra={extra} onClose={() => setSheet(null)} onDone={() => done()} />
+      {o.status === 'done' && can('khata') && <ReturnSheet open={sheet === 'return'} o={o} onClose={() => setSheet(null)}
+        onDone={(credit) => done(t('ret_done', money(credit, true)))} />}
+      {can('delete') && <SettleSheet open={sheet === 'settle'} customerId={o.customer_id} orderId={o.id} slipDue={due} onClose={() => setSheet(null)}
+        onDone={(v) => done(t('st_done', money(v, true)))} />}
       <CancelSheet open={sheet === 'cancel'} o={o} onClose={() => setSheet(null)} onDone={() => done()} onAdjust={() => setSheet('adjust')} />
       <Sheet open={sheet === 'menu'} onClose={() => setSheet(null)} title={t('slip_more')}>
         <div class="card">

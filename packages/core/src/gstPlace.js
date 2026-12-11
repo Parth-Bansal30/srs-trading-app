@@ -66,6 +66,7 @@ export function salesRows(slip, defaultPct = 18) {
   const gstAll = r2(Number(slip.gst) || 0);
   let left = gstAll;
   const taxAll = r2(list.reduce((s, g) => s + g.taxable, 0));
+  const roff = r2(Number(slip.round_off) || 0);
   return list.map((g, i) => {
     const gst = i === list.length - 1 ? left : r2(taxAll > 0 ? (gstAll * g.taxable) / taxAll : 0);
     left = r2(left - gst);
@@ -79,7 +80,9 @@ export function salesRows(slip, defaultPct = 18) {
       date: slip.date, slip_no: slip.slip_no, tally_no: slip.tally_no || '', customer: slip.customer, gstin: slip.gstin || '',
       pos: slip.pos?.to ? stateName(slip.pos.to) : '', pos_kind: slip.pos?.kind || null, delivery: slip.delivery || '',
       hsn: g.hsn, desc: g.desc.join(', '), kg: g.kg, taxable: g.taxable, rate: pct,
-      cgst: split ? split.cgst : null, sgst: split ? split.sgst : null, igst: split ? split.igst : null, gst, total: r2(g.taxable + gst), flags,
+      cgst: split ? split.cgst : null, sgst: split ? split.sgst : null, igst: split ? split.igst : null, gst,
+      // the slip's round-off (9 Dec 2026) goes on its last row, so the rows add up to the slip's total, as on the Tally bill
+      round_off: i === list.length - 1 ? roff : 0, total: r2(g.taxable + gst + (i === list.length - 1 ? roff : 0)), flags,
     };
   });
 }

@@ -125,7 +125,8 @@ function SendSlipSheet({ g, o, open, onClose }) {
     setErr(null);
     makeSlipDoc({ orderId: o.id, lang, upi }).then(setR).catch((e) => setErr(e.message || t('err_generic')));
   }, [open, lang, upi]);
-  const balance = Math.max(0, Number(o.total_amount) - o.paid);
+  // the server's slip has the khata's balance (khata payments set against it, 9 Dec 2026); until it loads, the slip's own
+  const balance = r ? Number(r.doc.slip.balance) : Math.max(0, Number(o.total_amount) - o.paid);
   const upiId = r?.doc?.upi?.id;
   return (
     <Sheet open={open} onClose={onClose} title={t('send_slip_t', o.slip_no)}

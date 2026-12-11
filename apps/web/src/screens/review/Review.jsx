@@ -3,11 +3,13 @@
 // shows the facts it was raised with; a person answers it (who and when are kept). Nothing here changes money by itself:
 // the buttons open the entry, where the real change (a cancel, a join, a match) is made and confirmed.
 import { useEffect, useState } from 'preact/hooks';
+import { sizeText } from '@srs/core';
 import { t } from '../../lib/i18n.js';
 import { can, company } from '../../lib/session.js';
 import { call } from '../../lib/api.js';
 import { useAction } from '../../lib/action.js';
-import { money, shortDate, time } from '../../lib/format.js';
+import { money, shortDate, time, kg } from '../../lib/format.js';
+import { shapeName } from '../../lib/orders.js';
 import { modeText } from '../../lib/accounts.js';
 import { go } from '../../lib/router.js';
 import { toast } from '../../ui/toast.js';
@@ -16,7 +18,8 @@ import { Sheet } from '../../ui/Sheet.jsx';
 import './review.css';
 
 const KIND_ICON = { twin_payment: 'Copy', cash_limit: 'Banknote', cash_exception: 'ShieldAlert', cash_out: 'Banknote', cash_occasion: 'Banknote',
-  maybe_same_customer: 'Users', gst_check: 'Percent', cheque: 'FileText', cheque_twice: 'ScrollText', supplier_check: 'Truck', paid_twice: 'Copy', direct_pending: 'Truck', tally_cancel: 'FileX' };
+  maybe_same_customer: 'Users', gst_check: 'Percent', cheque: 'FileText', cheque_twice: 'ScrollText', supplier_check: 'Truck', paid_twice: 'Copy', direct_pending: 'Truck', tally_cancel: 'FileX',
+  rate_below_list: 'TrendingDown', sold_no_stock: 'PackageOpen', sale_return: 'PackageOpen' };
 const tz = () => company.value?.timezone;
 const when = (iso) => (iso ? `${shortDate(iso, tz())} · ${time(iso, tz())}` : '');
 
@@ -31,6 +34,9 @@ function TwinSide({ x }) {
     </div>
   );
 }
+
+/** "EN8 · Round 32 mm" */
+const steel = (x) => `${x.grade} · ${shapeName(x.shape)} ${sizeText(x.dims || [], x.unit)}`;
 
 function title(r) {
   const d = r.data || {};
@@ -51,12 +57,25 @@ function Card({ r, onAnswer }) {
       </div>
       {r.kind === 'twin_payment' && <div class="rv-facts"><TwinSide x={d.twin} /><TwinSide x={d.new} /><div class="faint rv-hint">{t('rv_twin_hint')}</div></div>}
       {d.text && <div class="rv-facts"><div class="rv-hint">{d.text}</div></div>}
+      {r.kind === 'rate_below_list' && <div class="rv-facts">
+        {(d.items || []).map((x) => <div class="rv-fact"><Icon name="CornerDownRight" size={15} /><div><b>{steel(x)}</b> · {t('rv_rate_line', money(x.rate, true), money(x.list, true), kg(x.kg, 1))}
+          <div class="faint">{t('rv_rate_less', money(x.less, false))}</div></div></div>)}
+        <div class="rv-hint">{t('rv_rate_hint', d.slip_no, d.by || '—', money(d.less, false))}</div></div>}
+      {r.kind === 'sold_no_stock' && <div class="rv-facts">
+        {(d.items || []).map((x) => <div class="rv-fact"><Icon name="CornerDownRight" size={15} /><div><b>{steel(x)}</b> · {kg(x.kg, 1)}</div></div>)}
+        <div class="rv-hint">{t('rv_nostock_hint', d.slip_no)}</div></div>}
+      {r.kind === 'sale_return' && <div class="rv-facts">
+        {(d.items || []).map((x) => <div class="rv-fact"><Icon name="CornerDownRight" size={15} /><div><b>{steel(x)}</b> · {kg(x.kg, 1)}</div></div>)}
+        <div class="rv-hint">{t('rv_return_hint', d.slip_no, kg(d.kg, 1), money(d.credit, true), d.by || '—', d.reason || '')}</div>
+        {d.needs_cn && r.status === 'open' && <div class="rv-hint" style="color:var(--warn);font-weight:700">{t('rv_return_cn')}</div>}</div>}
       {r.kind === 'tally_cancel' && <div class="rv-facts"><div class="rv-hint">{t('rv_tally_facts', d.slip_no, d.tally_no, money(Number(d.total), true))}{d.reason ? ` · ${d.reason}` : ''}</div></div>}
       {r.answer && <div class="rv-answer"><Icon name="MessageSquareText" size={14} />{r.answer}{r.answered_by ? ` — ${r.answered_by}, ${when(r.answered_at)}` : ''}</div>}
       <div class="row rv-btns">
         {r.customer_id && <button class="btn btn-ghost" onClick={() => go(`/customer/${r.customer_id}`)}><Icon name="BookOpenText" size={16} />{t('rv_open_khata')}</button>}
         {r.supplier_id && <button class="btn btn-ghost" onClick={() => go(`/supplier/${r.supplier_id}`)}><Icon name="Truck" size={16} />{t('sk_open_khata')}</button>}
         {r.kind === 'maybe_same_customer' && d.other_id && <button class="btn btn-ghost" onClick={() => go(`/customer/${d.other_id}`)}><Icon name="Users" size={16} />{t('rv_open_other', d.other || '')}</button>}
+        {d.order_id && ['rate_below_list', 'sold_no_stock', 'sale_return'].includes(r.kind) && <button class="btn btn-ghost" onClick={() => go(`/slip/${d.order_id}`)}><Icon name="ReceiptText" size={16} />{t('rv_open_slip', d.slip_no)}</button>}
+        {r.kind === 'sold_no_stock' && can('stock') && <button class="btn btn-ghost" onClick={() => go('/stock')}><Icon name="Boxes" size={16} />{t('nav_stock')}</button>}
         {r.kind === 'cheque_twice' && <button class="btn btn-ghost" onClick={() => go('/cheques')}><Icon name="ScrollText" size={16} />{t('nav_cheques')}</button>}
         {r.kind === 'tally_cancel' && <button class="btn btn-ghost" onClick={() => go(`/gst-bills?tab=deleted&month=${String(r.created_at || '').slice(0, 7)}`)}><Icon name="ReceiptText" size={16} />{t('gbl_what_ca_did')}</button>}
         {r.status === 'open' ? <button class="btn btn-brand" onClick={() => onAnswer(r)}><Icon name="Check" size={16} stroke={2.6} />{t('rv_checked')}</button>
@@ -71,7 +90,7 @@ function AnswerSheet({ r, reopen, onClose, onDone }) {
   const a = useAction('reviewAnswer');
   useEffect(() => { setNote(r?.kind === 'twin_payment' && !reopen ? t('rv_both_real') : ''); a.setError(null); }, [r?.id]);
   if (!r) return null;
-  const ownerOnly = ['cash_exception', 'cash_limit', 'maybe_same_customer', 'paid_twice'].includes(r.kind);
+  const ownerOnly = ['cash_exception', 'cash_limit', 'maybe_same_customer', 'paid_twice', 'rate_below_list', 'sale_return'].includes(r.kind);
   return (
     <Sheet open={!!r} onClose={onClose} title={reopen ? t('rv_reopen') : t('rv_checked')}
       footer={<button class="btn btn-brand btn-block" disabled={a.busy || !note.trim() || (ownerOnly && !can('settings'))}

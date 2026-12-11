@@ -69,6 +69,16 @@ test('calcItem: 5,000 generated items match the prototype exactly (all shapes, m
   assert.ok(valid > 6000, `enough complete items were priced (${valid})`);
 });
 
+// 9 Dec 2026 (owner OK, docs/KNOWN-ISSUES.md #6): totals also carry chg / raw / roff (transport & loading charges, the
+// total before rounding, the round-off). With no charges and rounding off — the prototype's case — they are 0 / total / 0
+// and every other number is exactly the prototype's: checked here, then left out of the comparison.
+const proto = (T) => {
+  if (!T) return T;
+  const { chg, raw, roff, ...rest } = T;
+  assert.equal(chg, 0); assert.equal(roff, 0); assert.equal(raw, T.total);
+  return rest;
+};
+
 test('orderTotals: 2,000 generated orders × every bill type match the prototype', () => {
   const r = rng(7);
   for (let k = 0; k < 2000; k++) {
@@ -80,10 +90,10 @@ test('orderTotals: 2,000 generated orders × every bill type match the prototype
       kachaPct: r.pick([null, null, 10, 8, 12.5]),
     };
     for (const mode of ['est', 'final']) {
-      assert.deepEqual(plain(core.orderTotals(o, mode, opts())), P.call(`orderTotals(IN,'${mode}')`, o), `order ${k} ${mode}`);
+      assert.deepEqual(proto(plain(core.orderTotals(o, mode, opts()))), P.call(`orderTotals(IN,'${mode}')`, o), `order ${k} ${mode}`);
       for (const b of [null, 'pakka', 'kacha']) {
         assert.deepEqual(
-          plain(core.orderTotals(o, mode, { ...opts(), bill: b })),
+          proto(plain(core.orderTotals(o, mode, { ...opts(), bill: b }))),
           P.call(`orderTotals(IN,'${mode}',${JSON.stringify(b)})`, o),
           `order ${k} ${mode} override ${b}`,
         );
@@ -103,7 +113,8 @@ test('finishing (bill, advance, paid now/later/part) matches the prototype for e
           const p = { bill, mode, paid };
           const want = P.call(`finCalc(db.orders[${oi}], IN)`, p);
           const got = core.finishCalc({ order: o, advance, bill, payMode: mode, paid, gstPct: SET.gstPct, kachaPct: SET.kachaPct, minInch: SET.minInch });
-          assert.deepEqual(plain(got), want, `order ${o.id} ${JSON.stringify(p)}`);
+          const g = plain(got);
+          assert.deepEqual({ ...g, T: proto(g.T) }, want, `order ${o.id} ${JSON.stringify(p)}`);
           n++;
         }
   });

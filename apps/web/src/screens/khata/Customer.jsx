@@ -27,13 +27,14 @@ import '../review/review.css';
 import { Sheet } from '../../ui/Sheet.jsx';
 import { ReminderSheet } from './Reminders.jsx';
 import { TransferSheet } from '../../ui/money/TransferSheet.jsx';
+import { SettleSheet } from '../../ui/money/SettleSheet.jsx';
 import { fixPreset, shopToday, canFixDay } from '../../lib/expenses.js';
 import { db } from '../../lib/backend.js';
 import { online } from '../../lib/net.js';
 import { daysSince } from './Khata.jsx';
 import './khata.css';
 
-const KIND_WORD = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund', transfer: 'kind_transfer', join: 'kind_join', opening: 'kind_opening' };
+const KIND_WORD = { advance: 'kind_adv', pickup: 'kind_pick', khata: 'kind_khata', refund: 'kind_refund', transfer: 'kind_transfer', join: 'kind_join', opening: 'kind_opening', discount: 'kind_discount', return: 'kind_return' };
 
 export function Customer({ id }) {
   const [r, setR] = useState(undefined);
@@ -126,6 +127,8 @@ export function Customer({ id }) {
           {can('delete') && r.due <= 0 && (r.credit > 0 || r.pending_advance > 0) && <button class="btn btn-ghost" style="min-height:50px;font-size:15px;color:var(--warn)" onClick={() => setSheet('giveback')}><Icon name="Undo2" size={18} />{t('gb_btn')}</button>}
         </div>
 
+        {can('delete') && can('khata') && r.due > 0 && !c.joined_into && online.value && <button class="link" style="margin-top:8px" onClick={() => setSheet('settle')}>
+          <Icon name="BadgePercent" size={15} />{t('st_btn')}</button>}
         {chqShow.length > 0 && (
           <div class="card" style="margin-top:12px">
             <div class="li chq-head"><div class="grow"><div class="t">{t('chq_waiting_t')}{chqWait.length ? ` · ${money(chqWait.reduce((x, q) => x + Number(q.amount), 0), false)}` : ''}</div>
@@ -183,6 +186,8 @@ export function Customer({ id }) {
         onCheque={(x) => { setSheet(null); toast(x?.twice ? t('chq_twice') : t('chq_saved')); loadCheques(); }} />
       <ChequeActSheet q={chqOpen} onClose={() => setChqOpen(null)} onDone={() => { setChqOpen(null); toast(t('done_ok')); loadCheques(); }} />
       <GiveBackSheet open={sheet === 'giveback'} c={c} r={r} entries={entries} sides={sides} onClose={() => setSheet(null)} onDone={(amt) => { setSheet(null); toast(t('gb_done', money(amt))); load(); }} />
+      {can('delete') && <SettleSheet open={sheet === 'settle'} customerId={id} sides={sides.filter((s) => r.by_side?.[s])} dues={r.by_side} onClose={() => setSheet(null)}
+        onDone={(v) => { setSheet(null); toast(t('st_done', money(v, true))); load(); }} />}
       <PaymentSheet e={payOpen} name={c.name} slips={r.slips || {}} tz={tz} onClose={() => setPayOpen(null)} onDone={() => { setPayOpen(null); toast(t('pc_done')); load(); }} />
       <OldDueSheet open={sheet === 'old'} c={c} sides={sides} onClose={() => setSheet(null)} onDone={() => { setSheet(null); toast(t('done_ok')); load(); }} />
       {can('settings') && <JoinSheet open={sheet === 'join'} c={c} onClose={() => setSheet(null)}
@@ -368,13 +373,13 @@ function PaymentSheet({ e, slips, tz, onClose, onDone, name }) {
   const owner = can('delete');
   return (
     <Sheet open={!!e} onClose={onClose} title={t(KIND_WORD[e.kind] || 'payment')}
-      footer={owner && !e.pending && !e.cancelled && e.amt > 0 && (asking
+      footer={owner && !e.pending && !e.cancelled && e.amt > 0 && e.kind !== 'return' && (asking
         ? <button class="btn btn-block" style="background:var(--bad);color:#fff" disabled={a.busy || !why.trim()} onClick={() => a.run({ payment_id: e.pid, note: why }).then(onDone).catch(() => {})}><Icon name="Ban" size={18} />{t('pc_confirm', money(e.amt))}</button>
         : <button class="btn btn-ghost btn-block" style="color:var(--bad)" onClick={() => setAsking(true)}><Icon name="Ban" size={18} />{t('pc_cancel')}</button>)}>
       <div class="num" style={`font-size:34px;font-weight:800;letter-spacing:-.03em;color:${e.cancelled ? 'var(--ink-3)' : 'var(--ok)'}${e.cancelled ? ';text-decoration:line-through' : ''}`}>{money(Math.abs(e.amt), false)}</div>
       {e.cancelled && <div class="notice tone-bad" style="margin-top:10px;font-size:14px"><b>{t('pc_cancelled_t')}</b> · {shortDate(e.cancelled.at, tz)}{e.cancelled.by ? ` · ${e.cancelled.by}` : ''}<br />{e.cancelled.reason}</div>}
       <div class="card" style="margin-top:12px">
-        <div class="li"><div class="iconbox tone-neutral"><Icon name={e.mode && e.mode !== 'Adjust' ? modeIcon(e.mode) : 'RefreshCw'} size={18} /></div><div class="grow"><div class="t">{e.mode && e.mode !== 'Adjust' ? modeText(e.mode) : t('kind_transfer')}</div><div class="s">{shortDate(e.date, tz)}</div></div></div>
+        <div class="li"><div class="iconbox tone-neutral"><Icon name={e.mode && e.mode !== 'Adjust' ? modeIcon(e.mode) : 'RefreshCw'} size={18} /></div><div class="grow"><div class="t">{e.mode && e.mode !== 'Adjust' ? modeText(e.mode) : t(e.kind === 'discount' ? 'st_no_money' : e.kind === 'return' ? 'kind_return' : 'kind_transfer')}</div><div class="s">{shortDate(e.date, tz)}</div></div></div>
         {slipNo && <button class="li" onClick={() => go(`/slip/${e.oid}`)}><div class="iconbox tone-neutral"><Icon name="ReceiptText" size={18} /></div><div class="grow"><div class="t num">{t('slip')} #{slipNo}</div><div class="s">{e.pending ? t('pc_on_open_slip') : t('pc_on_slip')}</div></div><Icon name="ChevronRight" size={18} style="color:var(--ink-3)" /></button>}
         {e.note && <div class="li"><div class="iconbox tone-neutral"><Icon name="StickyNote" size={18} /></div><div class="grow"><div class="s" style="color:var(--ink)">{e.note}</div></div></div>}
       </div>
@@ -388,7 +393,8 @@ function PaymentSheet({ e, slips, tz, onClose, onDone, name }) {
           <input class="textarea" autofocus value={why} onInput={(x) => setWhy(x.currentTarget.value)} placeholder={t('pc_reason_ph')} />
         </>
       )}
-      {!owner && !e.cancelled && <div class="faint" style="margin-top:12px;font-size:12.5px;font-weight:600">{t('pc_owner_only')}</div>}
+      {e.kind === 'return' && slipNo && <div class="notice tone-accent" style="margin-top:12px;font-size:13px">{t('ret_khata_hint', slipNo)}</div>}
+      {!owner && !e.cancelled && e.kind !== 'return' && <div class="faint" style="margin-top:12px;font-size:12.5px;font-weight:600">{t('pc_owner_only')}</div>}
       <Err a={a} />
     </Sheet>
   );

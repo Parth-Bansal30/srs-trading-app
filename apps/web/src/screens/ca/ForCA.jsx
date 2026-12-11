@@ -18,7 +18,7 @@ import '../../ui/gst/gst.css';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const flagText = (f) => (f || []).map((x) => tIn('en', `rf_${x}`)).join('; ');
-const ICON = { tally_cancel: 'FileX', tally_twin: 'Copy', tally_differs: 'TriangleAlert', sup_gst: 'ShieldAlert', unpaid180: 'CalendarClock', pending_before: 'FileClock',
+const ICON = { return_cn: 'PackageOpen', tally_cancel: 'FileX', tally_twin: 'Copy', tally_differs: 'TriangleAlert', sup_gst: 'ShieldAlert', unpaid180: 'CalendarClock', pending_before: 'FileClock',
   no_tally: 'FileClock', tally_gap: 'ListChecks', tally_month: 'Calendar', pos_check: 'MapPin', hsn_check: 'Tag', b2c_details: 'Contact', exp_check: 'Receipt',
   cn_check: 'ReceiptText', daybook: 'CircleCheck' };
 /** A check's title, in the singular for one. */
@@ -29,6 +29,7 @@ const firstSlips = (items, k = 3) => items.slice(0, k).map((x) => (typeof x === 
 function checkView(c, month) {
   const bills = (tab, m = month) => `/gst-bills?month=${m}&tab=${tab}`;
   switch (c.id) {
+    case 'return_cn': return { s: `${t('ck_return_cn_s', money(c.amount, true))} · ${firstSlips(c.items)}`, to: '/review' };
     case 'tally_cancel': return { s: t('ck_tally_cancel_s', money(c.amount, true)), to: bills('deleted') };
     case 'tally_twin': return { s: c.items.map((x) => `${x.tally_no}: #${x.slips.join(', #')}`).join(' · '), to: bills('done') };
     case 'tally_differs': return { s: firstSlips(c.items), to: bills('check') };

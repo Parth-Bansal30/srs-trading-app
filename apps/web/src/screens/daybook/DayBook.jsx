@@ -7,7 +7,7 @@ import { dayBookPeriod, dayBookShift, businessDate } from '@srs/core';
 import { t } from '../../lib/i18n.js';
 import { can, company } from '../../lib/session.js';
 import { call } from '../../lib/api.js';
-import { money, kg, time } from '../../lib/format.js';
+import { money, kg, when } from '../../lib/format.js';
 import { fmtDay } from '../../lib/docs.js';
 import { go, route, replace } from '../../lib/router.js';
 import { shapeName, dimText } from '../../lib/orders.js';
@@ -139,6 +139,9 @@ export function DayBook() {
               <div class="s">{s.profit.known ? t('dbk_profit_s') : t('dbk_profit_none')}</div>
               {s.profit.known > 0 && s.profit.unknown > 0 && <div class="s faint">{t('dbk_profit_left_out', s.profit.unknown)}</div>}</div>}
           </div>
+          {s.returns?.n > 0 && <div class="card li" style="margin-top:10px"><div class="iconbox tone-warn"><Icon name="PackageOpen" size={18} /></div>
+            <div class="grow"><div class="t">{t('dbk_returns')}</div><div class="s">{t('dbk_returns_s', s.returns.n, kg(s.returns.kg, 0))}</div></div>
+            <b class="num" style="color:var(--bad)">− {money(s.returns.total, false)}</b></div>}
           {p.kind !== 'day' && (s.gst.sales > 0 || (s.gst.purchases || 0) > 0) && <GstCard s={s} p={p} />}
 
           <div class="seg dbk-tabs">{tabs.map(([id, w]) => <button class={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{w}</button>)}</div>
@@ -221,7 +224,7 @@ function SalesTab({ d, p }) {
             {head && <div class="dbk-dayhead"><span>{weekday(o.day)}, {shortDay(o.day)}</span><span class="num">{t('dbk_day_tot', money(head.total, false), head.slips)}</span></div>}
             <button class="li dbk-slip" onClick={() => go(`/slip/${o.id}`)}>
               <div class="grow" style="min-width:0"><div class="t">#{o.slip_no} · {o.customer}</div>
-                <div class="s">{o.items.length === 1 ? steelText(o.items[0]) : t('dbk_items_n', o.items.length)} · {kg(o.kg, 0)} · {time(o.at, tz())}</div></div>
+                <div class="s">{o.items.length === 1 ? steelText(o.items[0]) : t('dbk_items_n', o.items.length)} · {kg(o.kg, 0)} · {when(o.at, tz())}</div></div>
               <div class="dbk-right"><b class="num">{money(o.total, false)}</b>
                 <div class="dbk-chips">{d.kacha && <span class={`chip tone-${o.bill === 'pakka' ? 'pakka' : 'kacha'}`}>{t(o.bill === 'pakka' ? 'bill_gst_short' : 'bill_none_short')}</span>}
                   {o.direct && <span class="chip tone-neutral">{t('dbk_direct')}</span>}</div>

@@ -32,7 +32,7 @@ export function Settings() {
   const set = (k) => (e) => setV({ ...v, [k]: e.currentTarget.type === 'checkbox' ? e.currentTarget.checked : e.currentTarget.value });
   const NUM = ['gst_pct', 'kacha_pct', 'min_inch', 'weight_warn_pct', 'first_slip_no', 'reminder_after_days', 'reminder_repeat_days', 'unlock_hours', 'ai_daily_limit'];
   const changes = {};
-  for (const k of [...NUM, 'default_unit', 'show_weight_on_slip', 'slip_numbering']) if (String(v[k]) !== String(s[k])) changes[k] = NUM.includes(k) ? Number(v[k]) : v[k];
+  for (const k of [...NUM, 'default_unit', 'show_weight_on_slip', 'round_total', 'slip_numbering']) if (String(v[k]) !== String(s[k])) changes[k] = NUM.includes(k) ? Number(v[k]) : v[k];
   const comp = {};
   if (v.company_name !== s.company_name) comp.name = v.company_name;
   if (v.gstin !== s.gstin) comp.gstin = v.gstin;
@@ -89,6 +89,7 @@ export function Settings() {
         <div class="sec"><h3>{t('slip_settings')}</h3></div>
         <div class="card">
           <label class="li"><div class="grow"><div class="t">{t('show_weight')}</div></div><input type="checkbox" class="switch" disabled={!edit} checked={!!v.show_weight_on_slip} onChange={set('show_weight_on_slip')} /></label>
+          <label class="li"><div class="grow"><div class="t">{t('round_set')}</div><div class="s">{t('round_set_s')}</div></div><input type="checkbox" class="switch" disabled={!edit} checked={!!v.round_total} onChange={set('round_total')} /></label>
           <div class="li" style="flex-direction:column;align-items:stretch">
             <div class="t">{t('num_reset')}</div>
             <div class="pick" style="margin-top:8px">{[['never', 'num_never'], ['daily', 'num_daily'], ['monthly', 'num_monthly'], ['yearly', 'num_yearly']].map(([id, w]) =>

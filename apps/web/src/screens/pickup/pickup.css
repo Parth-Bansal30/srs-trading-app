@@ -18,3 +18,12 @@
 .pu-w-row{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line);font-size:14.5px;font-weight:600}
 .pu-weighed .lbl + .pu-w-row{border-top:none}
 .pu-w-far{display:block;color:var(--bad);font-size:12.5px;font-weight:700;margin-top:2px}
+
+/* transport / loading charges (9 Dec 2026) */
+.pu-charges{margin:-4px 0 14px}
+.pu-chg{gap:8px;align-items:center;margin-bottom:8px}
+.pu-chg-kind{font-weight:700;font-size:15px}
+.pu-chg-name{flex:1;min-height:46px;margin:0}
+.pu-chg-amt{width:130px;flex:none}
+.pu-chg-add{gap:8px;flex-wrap:wrap}
+.pu-chg-add .chip{min-height:38px;font-size:13.5px;font-weight:700}

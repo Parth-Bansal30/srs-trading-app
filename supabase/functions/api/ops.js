@@ -25,6 +25,8 @@ const forbidden = (perm) => new ApiError(403, 'not_allowed', `You don't have per
 const PAY_METHODS = ['Cash', 'UPI', 'Bank', 'Cheque'];
 const BILLS = ['pakka', 'kacha'];
 const PAY_MODES = ['now', 'later', 'part'];
+const RETURN_PROBLEM = { ret_none: 'Type how many kg came back.', ret_item: 'That item is not on this slip.', ret_kg: 'More kg than are left of that item.', ret_less: 'Kept back is more than the steel is worth.' };
+const CHARGE_PROBLEM = { charge_kind: 'Choose what the charge is for.', charge_amount: 'Check the charge amount.', charge_name: 'Write what the other charge is for.', charge_many: 'At most 10 charges on a slip.' };
 const LANG_NAMES = { en: 'simple English', hi: 'simple Hindi in Devanagari script', hn: 'Hinglish (Hindi written in English letters)' };
 const FAMILY_NAMES = { carbon: 'Carbon steel', alloy: 'Alloy steel', stainless: 'Stainless steel', tool: 'Tool steel' };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -370,6 +372,14 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
     return ids;
   };
 
+  /** A finished slip's share of its customer's khata (9 Dec 2026, core slipKhataShare) — null when it is not in the khata. */
+  async function slipShare(caller, customerId, orderId, paidOnSlip) {
+    const raw = await rpc('api_khata_data', { p_caller: caller.id, p_customer: customerId });
+    const sides = core.visibleSides(caller.perms);
+    const l = core.customerLedger({ custId: customerId, ...coreKhataFromDb(raw), sides, allSides: sides });
+    return core.slipKhataShare(l.bills, orderId, paidOnSlip);
+  }
+
   /** Customers to ASK about (unpaid slips older than the setting, not reminded recently), from api_khata_data. */
   function remindersFrom(caller, raw, lang) {
     const k = coreKhataFromDb(raw);
@@ -647,10 +657,14 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
       if (o.status !== 'weighed') throw new ApiError(409, 'not_weighed', o.status === 'done' ? 'This order is already finished.' : 'Weigh the order first.');
       const minInch = o.pricing_rules?.min_inch ?? ctx.settings.min_inch;
       const gstPct = Number(ctx.settings.gst_pct), kachaPct = Number(ctx.settings.kacha_pct);
+      const roundTotal = ctx.settings.round_total === true;   // 9 Dec 2026: slip totals to the rupee (the shop's setting)
       const advance = Number(ctx.paid.advance);
+      // transport / loading charges typed at pickup (9 Dec 2026)
+      const ch = core.checkCharges(a.charges);
+      if (!ch.ok) throw bad(CHARGE_PROBLEM[ch.problem] || 'Check the extra charges.', ch.problem);
       const f = core.finishCalc({
-        order: { items: ctx.items.map(coreItemFromDb) }, advance, bill: a.bill,
-        payMode: a.pay_mode, paid: a.paid, gstPct, kachaPct, minInch,
+        order: { items: ctx.items.map(coreItemFromDb), charges: ch.list }, advance, bill: a.bill,
+        payMode: a.pay_mode, paid: a.paid, gstPct, kachaPct, minInch, roundTotal,
       });
       const problem = core.finishProblem(f);
       if (problem === 'need_part') throw bad('Enter the part amount (more than 0 and less than the balance).', 'need_part');
@@ -661,11 +675,11 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
       const res = await payRpc('api_finalize_order', {
         p_caller: caller.id, p_key: key, p_hash: hash, p_order: orderId,
         p_final: {
-          bill: f.bill, gst_pct: gstPct, kacha_pct: kachaPct, pay_mode: f.mode, paid_now: paidNow,
+          bill: f.bill, gst_pct: gstPct, kacha_pct: kachaPct, round_total: roundTotal, charges: ch.list, pay_mode: f.mode, paid_now: paidNow,
           pay_method: paidNow > 0 ? modeFor(a.pay_method, place) : null, note: text(a.note),
           in_khata: core.staysInKhata(advance + paidNow, T.total),
           basis: { advance, weights: Object.fromEntries(ctx.items.map((i) => [i.id, i.actual_weight == null ? null : Number(i.actual_weight)])) },
-          totals: { weight: r3(T.wt), base: T.base, material: T.matK, cutting: T.cutK, gst: T.gst, total: T.total },
+          totals: { weight: r3(T.wt), base: T.base, material: T.matK, cutting: T.cutK, charges: T.chg, gst: T.gst, round_off: T.roff, total: T.total },
         },
       }, place, offlineAt(a.offline_at), cashReason(caller, a));
       // a GST slip: where the steel is going (6 Nov 2026, F10). Saved next to the finished slip; if it fails, the slip is
@@ -675,7 +689,8 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
         gst = await rpc('api_slip_gst', { p_caller: caller.id, p_key: newKey(), p_hash: hash, p_order: orderId,
           p_delivery: GST_DELIVERY.includes(a.gst_delivery) ? a.gst_delivery : null, p_dest: STATE2.test(a.gst_dest || '') ? a.gst_dest : null }).catch(() => null);
       }
-      return { ...res, gst, breakdown: { material: T.matK, cutting: T.cutK, gst: T.gst, pct: T.pct, total: T.total, advance: f.A, balance: f.B, extra: f.extra, paid_now: paidNow, due: f.due } };
+      return { ...res, gst, breakdown: { material: T.matK, cutting: T.cutK, charges: T.chg, gst: T.gst, round_off: T.roff, pct: T.pct, total: T.total,
+        advance: f.A, balance: f.B, extra: f.extra, paid_now: paidNow, due: f.due } };
     },
 
     // ---------- GST details for the CA's Tally bills (6 Nov 2026, F10) ----------
@@ -838,9 +853,20 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
         });
         const sum = r2(items.reduce((t, x) => t + x.taxable, 0));
         if (items.length && Math.abs(sum - Number(sl.base)) > 0.001) items[items.length - 1].taxable = r2(items[items.length - 1].taxable + Number(sl.base) - sum);
+        // transport / loading on the slip (9 Dec 2026) are part of the same sale: shared over its steel by value, so each HSN
+        // carries its part (the last item takes the paise left over) and the rows add up to the slip's taxable value
+        const chg = Number(sl.charges || 0);
+        if (chg > 0 && items.length) {
+          const base = r2(items.reduce((t, x) => t + x.taxable, 0));
+          let given = 0;
+          items.forEach((x, k) => {
+            const part = k === items.length - 1 ? r2(chg - given) : r2(base > 0 ? (chg * x.taxable) / base : chg / items.length);
+            given = r2(given + part); x.taxable = r2(x.taxable + part);
+          });
+        }
         const pos = g.pos && Object.keys(g.pos).length ? g.pos : core.placeOfSupply({ shop, delivery: sl.direct ? 'direct' : null, dest: null });
         const rows = core.salesRows({ date: sl.date, slip_no: sl.slip_no, tally_no: g.tally_no, customer: sl.customer, gstin: sl.gstin, pos,
-          delivery: g.delivery || (sl.direct ? 'direct' : ''), gst_pct: Number(sl.gst_pct ?? pct), gst: Number(sl.gst), items }, pct);
+          delivery: g.delivery || (sl.direct ? 'direct' : ''), gst_pct: Number(sl.gst_pct ?? pct), gst: Number(sl.gst), round_off: Number(sl.round_off || 0), items }, pct);
         const total = Number(sl.total);
         const deleted = sl.status === 'deleted';
         // deleted after its Tally bill: the same month → the CA cancels the bill (not a sale); a later month → the bill stays here
@@ -870,19 +896,22 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
         bill: x.bill ? { bill_no: x.bill.bill_no, gst: Number(x.bill.gst || 0), total: Number(x.bill.total || 0) } : null })), shop, pct);
       const cancelled = (raw.cancelled || []).map((x) => core.cancelledRow({ ...x, total: Number(x.total), gst: Number(x.gst), taxable: Number(x.taxable),
         pos_kind: x.pos?.kind || null, pos: x.pos?.to ? core.stateName(x.pos.to) : '' }));
+      // steel returned on GST slips this month: credit notes for the CA (9 Dec 2026)
+      const returns = (raw.returns || []).map((x) => core.returnRow({ ...x, kg: Number(x.kg), taxable: Number(x.taxable), gst: Number(x.gst),
+        round_off: Number(x.round_off || 0), credit: Number(x.credit), pos_kind: x.pos?.kind || null, pos: x.pos?.to ? core.stateName(x.pos.to) : '' }));
       const series = core.tallySeries(bills);
       const unpaid180 = (raw.unpaid180 || []).map((x) => ({ ...x, total: Number(x.total), gst: Number(x.gst || 0), left: Number(x.left) }));
       const pendingBefore = (raw.pending_before || []).map((x) => ({ ...x, total: Number(x.total) }));
-      const g3b = core.gst3b({ sales: live, purchases, expenses: expenses || [], creditNotes, cancelled });
+      const g3b = core.gst3b({ sales: live, purchases, expenses: expenses || [], creditNotes, cancelled, returns });
       const register = r2(slipsTotal + laterTotal);
       const matchesDayBook = Math.abs(salesTotals.total - register) < 0.01;
-      const checks = core.caChecks({ bills, cancelled, series, sales: live, purchaseBills, unpaid180, pendingBefore, expenses: expenses || [], creditNotes,
+      const checks = core.caChecks({ bills, cancelled, returns, series, sales: live, purchaseBills, unpaid180, pendingBefore, expenses: expenses || [], creditNotes,
         matchesDayBook, slipCount: bills.filter((b) => !b.deleted).length, dayBookTotal: slipsTotal });
       return { month, from, to, shop: raw.shop, gst_pct: pct,
         sales, sales_totals: salesTotals, slips_total: slipsTotal, cancelled_later_total: laterTotal, matches_day_book: matchesDayBook,
         hsn: core.hsnSummary(live), series, bills,
         purchases, purchase_totals: core.registerTotals(purchases.map((x) => ({ ...x, slip_no: `${x.bill_no}|${x.supplier}` }))), purchase_bills: purchaseBills,
-        expenses, credit_notes: creditNotes, cancelled, unpaid180, pending_before: pendingBefore, gst3b: g3b, checks, sent: raw.sent || [] };
+        expenses, credit_notes: creditNotes, cancelled, returns, unpaid180, pending_before: pendingBefore, gst3b: g3b, checks, sent: raw.sent || [] };
     },
 
     // ---------- the Day book (7 Nov 2026, plan v2 step 11) ----------
@@ -911,10 +940,23 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
       const slips = (raw.slips || []).map((o) => ({ id: o.id, slip_no: o.slip_no, customer: o.customer, customer_id: o.customer_id, bill: o.bill,
         total: Number(o.total), gst: Number(o.gst || 0), kg: Number(o.kg || 0), at: o.at, day: o.day, direct: !!o.direct, paid: Number(o.paid || 0),
         cost: num(o.cost), items: (o.items || []).map((i) => ({ g: i.g, sh: i.sh, d: i.d, u: i.u, kg: Number(i.kg || 0) })) }));
+      // khata payments set against these slips (9 Dec 2026): what is "left" is the khata's, not only the slip's own payments
+      if (slips.some((o) => o.total - o.paid > 0.004)) {
+        const k = coreKhataFromDb(await rpc('api_khata_data', { p_caller: caller.id, p_customer: null }));
+        const sides = core.visibleSides(caller.perms);
+        const ledgers = new Map();
+        for (const o of slips) {
+          if (!(o.total - o.paid > 0.004)) continue;
+          if (!ledgers.has(o.customer_id)) ledgers.set(o.customer_id, core.customerLedger({ custId: o.customer_id, ...k, sides, allSides: sides }));
+          const sh = core.slipKhataShare(ledgers.get(o.customer_id).bills, o.id, o.paid);
+          if (sh) o.paid = r2(o.total - sh.due);
+        }
+      }
       return {
         period: p, today, kacha: !!raw.kacha, can_stock: raw.bought != null, can_expenses: raw.money_out != null,
         summary: core.dayBookSummary({ ...raw, slips }),
         slips,
+        returns: (raw.returns || []).map((x) => ({ id: x.id, slip_no: x.slip_no, bill: x.bill, credit: Number(x.credit), gst: Number(x.gst || 0), kg: Number(x.kg), day: x.day })),
         money_in: (raw.money_in || []).map((x) => ({ mode: x.mode, amount: Number(x.amount), kind: x.kind, day: x.day })),
         money_out: raw.money_out == null ? null : raw.money_out.map((e) => ({ kind: e.kind, category: e.category, amount: Number(e.amount), cash: !!e.cash, gst: Number(e.gst || 0), day: e.day })),
         bought: raw.bought == null ? null : raw.bought.map((b) => ({ id: b.id, supplier: b.supplier, supplier_id: b.supplier_id, bill_no: b.bill_no, date: b.date,
@@ -1464,6 +1506,85 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
       }, place);
     },
 
+    // ---------- steel returned after the slip is finished (9 Dec 2026, owner walkthrough A3) ----------
+    /** What a return needs: the slip's items with what is left of each, the slip's bill and %, the shop's rounding. */
+    async returnContext(caller, a) {
+      need(caller, 'money', 'khata');
+      const r = await rpc('api_return_context', { p_caller: caller.id, p_order: uuid(a?.order_id, 'Which slip?') });
+      return { ...r, items: (r.items || []).map((i) => ({ ...i, rate: Number(i.rate), kg: Number(i.kg), returned: Number(i.returned || 0),
+        left: Math.round((Number(i.kg) - Number(i.returned || 0)) * 1000) / 1000 })) };
+    },
+    /**
+     * { order_id, lines: [{ item_id, kg }], less, reason } — worked out again here by @srs/core returnCalc from the database's
+     * own slip; the database checks every number once more. Credit in the khata, kg back in stock, a card where needed.
+     */
+    async returnSale(caller, a, key, hash) {
+      need(caller, 'money', 'khata');
+      const orderId = uuid(a?.order_id, 'Which slip?');
+      const reason = text(a?.reason, 300);
+      if (!reason) throw bad('Write why the steel came back.');
+      const ctx = await rpc('api_return_context', { p_caller: caller.id, p_order: orderId });
+      if (ctx.order.status !== 'done') throw new ApiError(409, 'not_done', 'Steel can only come back on a finished slip.');
+      const slip = { bill: ctx.order.bill, gstPct: Number(ctx.order.gst_pct), kachaPct: Number(ctx.order.kacha_pct),
+        items: (ctx.items || []).map((i) => ({ id: i.id, rate: Number(i.rate), kg: Number(i.kg), returned: Number(i.returned || 0) })) };
+      const less = a?.less == null || a.less === '' ? 0 : Number(a.less);
+      const r = core.returnCalc({ slip, lines: a?.lines, less, roundTotal: ctx.round_total === true });
+      if (!r.ok) throw bad(RETURN_PROBLEM[r.problem] || 'Check the return.', r.problem);
+      return rpc('api_return_sale', { p_caller: caller.id, p_key: key, p_hash: hash, p_order: orderId, p: {
+        lines: r.lines, kg: r.kg, material: r.material, less: r.less, gst: r.gst, round_off: r.roff, credit: r.credit, reason,
+        round_total: ctx.round_total === true,
+        basis: { returned: Object.fromEntries(slip.items.map((i) => [i.id, i.returned])) } } });
+    },
+    /** The CA's credit note no. for a return on a GST slip ({ return_id, cn_no, cn_date }); '' takes it off (owners). */
+    async returnCn(caller, a, key, hash) {
+      need(caller, 'money', 'khata');
+      const no = text(a?.cn_no, 40);
+      const day = a?.cn_date == null || a.cn_date === '' ? null : DAY.test(a.cn_date) ? a.cn_date : (() => { throw bad('Check the date.'); })();
+      return rpc('api_return_cn', { p_caller: caller.id, p_key: key, p_hash: hash, p_return: uuid(a?.return_id, 'Which return?'), p_no: no || null, p_date: no ? day : null });
+    },
+    /** A wrong return, cancelled by an owner ({ return_id, reason }). */
+    async returnCancel(caller, a, key, hash) {
+      need(caller, 'money', 'khata');
+      need(caller, 'delete');
+      const reason = text(a?.reason, 300);
+      if (!reason) throw bad('Write why the return is cancelled.');
+      return rpc('api_return_cancel', { p_caller: caller.id, p_key: key, p_hash: hash, p_return: uuid(a?.return_id, 'Which return?'), p_reason: reason });
+    },
+
+    /**
+     * Settle a balance (9 Dec 2026, owner walkthrough): an owner writes off what is left — the small paise a customer
+     * didn't pay, or a discount given — on one finished slip ({ order_id }) or on a khata side ({ side }). Never more than
+     * the khata shows as due there (@srs/core); no money moves; the reason is kept.
+     */
+    async settleBalance(caller, a, key, hash) {
+      need(caller, 'money', 'khata');
+      need(caller, 'delete');   // a discount is the owner's
+      const customer = uuid(a.customer_id, 'Which customer?');
+      const orderId = a.order_id == null ? null : uuid(a.order_id, 'Which slip?');
+      const note = text(a.note);
+      if (!note) throw bad('Write why (for example: small balance left, discount given).');
+      const amt = amount(a.amount, 'amount');
+      const raw = await rpc('api_khata_data', { p_caller: caller.id, p_customer: customer });
+      const sides = core.visibleSides(caller.perms);
+      const l = core.customerLedger({ custId: customer, ...coreKhataFromDb(raw), sides, allSides: sides });
+      let left;
+      if (orderId) {
+        const o = (raw.orders || []).find((x) => x.id === orderId);
+        if (!o) throw bad('Slip not found.');
+        const onSlip = r2((raw.payments || []).filter((p) => p.order_id === orderId).reduce((t, p) => t + Number(p.amount), 0));
+        const sh = core.slipKhataShare(l.bills, orderId, onSlip);
+        left = sh ? sh.due : 0;
+      } else {
+        if (!BILLS.includes(a.side)) throw bad('Which account?');
+        if (a.side === 'kacha') need(caller, 'kacha');
+        left = l.bySide[a.side]?.due ?? 0;
+      }
+      if (!(left > 0)) throw new ApiError(409, 'nothing_due', 'Nothing is left to settle here.');
+      if (amt > left) throw new ApiError(400, 'settle_too_much', `Only ${left.toFixed(2)} is left to settle here.`);
+      return rpc('api_settle_balance', { p_caller: caller.id, p_key: key, p_hash: hash, p_customer: customer, p_order: orderId,
+        p_side: orderId ? null : a.side, p_amount: amt, p_note: note });
+    },
+
     /** An old balance from the paper khata: a lump sum (no ref) or one old slip (ref = its number). */
     async addOldDue(caller, a, key, hash) {
       need(caller, 'money', 'khata');
@@ -1614,9 +1735,13 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
       const o = raw.order;
       const gst = o.bill === 'pakka';
       const payments = (raw.payments || []).map((p) => ({ at: p.at, amount: Number(p.amount), mode: p.mode, kind: p.kind }));
-      const paid = r2(payments.reduce((x, p) => x + p.amount, 0));
+      const onSlip = r2(payments.reduce((x, p) => x + p.amount, 0));
       const total = Number(o.total);
-      const balance = r2(Math.max(0, total - paid));
+      // khata payments and credit set against this slip (9 Dec 2026): the slip's balance is the khata's, never more
+      const share = await slipShare(caller, raw.customer.id, orderId, onSlip);
+      if (share && share.fromKhata > 0) payments.push({ at: null, amount: share.fromKhata, mode: 'Adjust', kind: 'from_khata' });
+      const paid = r2(onSlip + (share ? share.fromKhata : 0));
+      const balance = share ? share.due : r2(Math.max(0, total - onSlip));
       // each line's amount (steel by weight + cutting), adding up exactly to the slip (13 Nov 2026); the rates stay off
       // the customer's slip — only the shop copy (shop_copy: true, never saved or shared) shows them
       const shop = !!a.shop_copy;
@@ -1646,6 +1771,9 @@ export function makeOps({ core, rpc, companySettings, askModel, newKey = () => c
           })),
           ...(shop ? { shop_copy: true } : {}),
           material: Number(o.material), cutting: Number(o.cutting), gst_amount: gst ? Number(o.gst) : 0, total,
+          // transport / loading and the round-off (9 Dec 2026) — only when the slip has them (older saved slips look the same)
+          ...((o.charges || []).length ? { charges: o.charges.map((c) => ({ kind: c.kind, amount: Number(c.amount), ...(c.note ? { note: c.note } : {}) })) } : {}),
+          ...(Number(o.round_off || 0) ? { round_off: Number(o.round_off) } : {}),
           payments, paid, balance,
           // the GST split worked out for the CA to confirm (F10): CGST + SGST or IGST, the place of supply, the Tally bill no.
           ...(gst && raw.gst_details ? (() => {
@@ -2434,7 +2562,7 @@ Question: ${question}`;
 }
 
 /** Operations that change something need a request key; readers don't. */
-export const READ_OPS = new Set(['openingContext', 'openingImports', 'dayBook', 'salesDays', 'stockOn', 'gstContext', 'slipGstGet', 'tallyPending', 'gstMonth', 'gstBills', 'customerBrief', 'customerJoinPreview', 'customerJoins', 'cashRoom', 'supplierKhata', 'cheques', 'reviewList', 'accounts', 'weighingList', 'weighedList', 'askSteelQuestion', 'khata', 'reminderList', 'reminderPreview', 'daySummary', 'eveningGet', 'deletedSlips', 'deletePreview',
+export const READ_OPS = new Set(['returnContext', 'openingContext', 'openingImports', 'dayBook', 'salesDays', 'stockOn', 'gstContext', 'slipGstGet', 'tallyPending', 'gstMonth', 'gstBills', 'customerBrief', 'customerJoinPreview', 'customerJoins', 'cashRoom', 'supplierKhata', 'cheques', 'reviewList', 'accounts', 'weighingList', 'weighedList', 'askSteelQuestion', 'khata', 'reminderList', 'reminderPreview', 'daySummary', 'eveningGet', 'deletedSlips', 'deletePreview',
   'stockData', 'stockItem', 'purchaseContext', 'purchases', 'purchase', 'readPurchaseBill',
   'cashBook', 'expenses', 'uploadReceipt', 'expenseFile', 'accountBalances', 'accountBook', 'suppliers', 'passkeys']);
 

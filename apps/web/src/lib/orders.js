@@ -8,7 +8,7 @@ import { outbox } from './offline/outbox.js';
 import { localOrder, patchOrder } from './offline/overlay.js';
 
 const q = async (p) => { const { data, error } = await p; if (error) throw error; return data; };
-const ORDER = 'id,direct_purchase_id,slip_no,internal_no,status,bill_type,customer_id,created_at,accepted_at,weighed_at,done_at,cancelled_at,cancel_reason,deleted_at,deleted_by,delete_reason,deleted_from,pay_mode,in_khata,gst_pct,kacha_pct,total_weight,base_amount,material_amount,cutting_amount,gst_amount,total_amount,pricing_rules';
+const ORDER = 'id,direct_purchase_id,slip_no,internal_no,status,bill_type,customer_id,created_at,accepted_at,weighed_at,done_at,cancelled_at,cancel_reason,deleted_at,deleted_by,delete_reason,deleted_from,pay_mode,in_khata,gst_pct,kacha_pct,total_weight,base_amount,material_amount,cutting_amount,charges,charges_amount,round_off,gst_amount,total_amount,pricing_rules';
 
 export async function loadOrder(id) {
   const o = await q(db.from('orders').select(`${ORDER},customers(id,name,phone),order_items(id,position,material_id,grade_code,shape,unit,dims,sell_rate,cut_rate,density,special_rate,actual_weight,weigh_batch_id,stock_item_id,by_weight,order_item_lengths(position,len,pcs,cuts)),payments(id,amount,mode,kind,note,received_at,reverses_payment_id,from_payment_id,payment_parts(account_id,amount,method,money_accounts(name,is_drawer)))`).eq('id', id).maybeSingle());
@@ -53,6 +53,10 @@ export const lengthsText = (it) => {
   if (!SHAPES[it.shape]?.len) return `${rows.reduce((a, r) => a + Number(r.pcs), 0)} ${t('pcs')}`;
   return rows.map((r) => `${lenText(r.len, it.unit)} × ${r.pcs}`).join(', ');
 };
+/** A slip's extra charge by name (9 Dec 2026): "Transport (bhada)", "Loading (hamali)", or the name typed for another one. */
+export const chargeName = (c) => (c.kind === 'other' ? c.note || t('chg_other') : t(`chg_${c.kind}`));
+/** "+ ₹0.41" / "− ₹0.10" — a slip's round-off. */
+export const roundText = (x) => `${Number(x) > 0 ? '+' : '−'} ${money(Math.abs(Number(x)), true)}`;
 export const totalPcs = (it) => (it.order_item_lengths || it.lengths || []).reduce((a, r) => a + Number(r.pcs), 0);
 
 /** The customer slip as WhatsApp text (no rates, no per-kg — same as the prototype). */

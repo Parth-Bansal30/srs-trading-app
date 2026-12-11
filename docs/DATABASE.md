@@ -50,6 +50,7 @@ PostgreSQL on Supabase. Dev project: `srs-trading-dev` (Mumbai). Built only from
 | | `private.idempotency_keys` | Stops a retried save from happening twice |
 | Khata | `old_dues` | Old balances from the paper khata (lump sums or old slips, per side). Permanent; corrected by an exact opposite entry |
 | Opening | `opening_imports` | Opening data brought in from Excel (9 Dec 2026): what each import made (`items`), so it is undone together. Never deleted. Its old balances (`old_dues.import_id`) and money with us (payment kind `opening`, mode Adjust — never money in) belong to it |
+| Returns | `order_returns` | Steel brought back after a slip is finished (9 Dec 2026): items and kg, the steel's value (no-bill % in), kept back, GST, round-off, credit (adds up), reason, the khata credit (payment kind `return`, mode Adjust, `payments.return_id`), the Tally credit note no. (GST), cancelled by an owner (opposite entries, `sale_return_undo` stock moves). Never deleted; a slip with a return can't be deleted |
 | | `reminders` | Every payment reminder someone approved: who, when, number, exact text. Permanent |
 | | `private.ai_usage` | Ask Claude questions per company per day (for the daily limit) |
 | | `private.jobs` | Background work queue (PDFs, WhatsApp, exports…). Worker comes later |
@@ -80,4 +81,6 @@ applied file was edited.
 - `07_advances_old_dues_reminders` — returning/moving/keeping an advance, cancelling, old balances, reminders log, change-rate permission
 - `06_domain_operations` — the backend operations: permissions, companies never mix, retries never happen twice, slip numbers (starting number, daily/yearly in the shop's time zone), weighing, finishing, payment cancellation, cash count, settings, AI limit (see `docs/API.md`)
 - `36_opening_import` — opening data from Excel: all saved together; money with us is never money in; only the import writes or reverses its entries; stock comes in once; the undo puts everything back with opposite entries and is refused (naming what) once something was used
+- `37_charges_roundoff_checks` — transport / loading charges and the rupee round-off on a finished slip (they must add up, never more than 50 paise, only when the shop rounds), discounts (owners only, never more than is left, never money in), the owner checks at finish (rate below the list / the customer's own rate, steel sold without stock)
+- `38_sale_returns` — returns: credit at the slip's rate with GST / no-bill %, kept back, rounded; kg back in stock (a finished stock item opens again); only the return writes or cancels its credit; a slip with a return can't be deleted; the credit note no. closes the card; owners cancel (not after a credit note); the Day book and the CA's month know returns
 - `04_structure_guards` — whole-database checks that catch any future table missing RLS, `company_id`, safe links, indexes, write protection or edit protection

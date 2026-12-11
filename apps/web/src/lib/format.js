@@ -23,6 +23,13 @@ const parts = (iso, tz) => Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
 export const shortDate = (iso, tz) => { const p = parts(iso, tz); return `${p.day} ${MONTH_SHORT[p.month - 1]}`; };
 export const longDay = (iso, tz) => { const p = parts(iso, tz); return `${p.weekday}, ${p.day} ${MONTH_SHORT[p.month - 1]}`; };
 export const time = (iso, tz) => { const p = parts(iso, tz); return `${p.hour}:${p.minute} ${p.dayPeriod?.toLowerCase() ?? ''}`.trim(); };
+/** The time alone for today; "26 Oct · 9:54 am" for any other day (9 Dec 2026: an old slip showed only "9:54 am", as if from today). */
+export const when = (iso, tz, now = new Date()) => {
+  if (!iso) return '';
+  const p = parts(iso, tz); const n = parts(now.toISOString(), tz);
+  const same = p.day === n.day && p.month === n.month && p.year === n.year;
+  return same ? time(iso, tz) : `${shortDate(iso, tz)} · ${time(iso, tz)}`;
+};
 
 /** The moment the shop's day started (as an ISO string), e.g. midnight in India. */
 export function dayStartISO(tz, at = new Date()) {

@@ -22,6 +22,9 @@ const lengthRows = (it, l) => (it.by_weight ? [tIn(l, 'by_weight')]   // a direc
 // a payment split across accounts shows its modes, e.g. "Cash + Bank" (never an account name)
 const modeWord = (l, mode) => String(mode || '').split('+').map((x) => PAY_METHODS.find((m) => m.id === x)).filter(Boolean).map((m) => tIn(l, m.word)).join(' + ') || null;
 const payLabel = (l, p, tz) => {
+  if (p.kind === 'from_khata') return tIn(l, 'doc_pay_khata');   // khata payments set against this slip (9 Dec 2026)
+  if (p.kind === 'discount') return [tIn(l, 'doc_discount'), shortDate(p.at, tz)].join(' · ');   // a balance let go by the shop
+  if (p.kind === 'return') return [tIn(l, p.amount < 0 ? 'doc_return_cancelled' : 'doc_return_credit'), shortDate(p.at, tz)].join(' · ');   // steel brought back
   const what = p.amount < 0 ? tIn(l, 'doc_returned') : p.kind === 'advance' ? tIn(l, 'doc_pay_adv') : tIn(l, 'doc_pay');
   return [what, shortDate(p.at, tz), modeWord(l, p.mode)].filter(Boolean).join(' · ');
 };
@@ -184,7 +187,7 @@ export function StatementPaper({ doc, madeAt = new Date().toISOString(), showQr 
   const detail = (r) => {
     if (r.type === 'slip') return `${tIn(l, 'stmt_slip', r.slip)}${r.gst && !doc.gst_only ? ` · ${tIn(l, 'bill_gst_short')}` : ''}`;
     if (r.type === 'old') return r.slip ? tIn(l, 'old_slip', r.slip) : tIn(l, 'old_balance');
-    const what = r.amount < 0 ? tIn(l, 'doc_returned') : r.kind === 'opening' ? tIn(l, 'stmt_opening_adv') : r.kind === 'settled' ? tIn(l, 'stmt_paid_for', r.slip) : r.pending ? tIn(l, 'stmt_pending') : r.kind === 'advance' && r.slip ? tIn(l, 'stmt_adv_for', r.slip) : tIn(l, 'stmt_pay_in');
+    const what = r.amount < 0 ? tIn(l, 'doc_returned') : r.kind === 'return' ? tIn(l, r.amount < 0 ? 'doc_return_cancelled' : 'doc_return_credit') + (r.slip ? ` #${r.slip}` : '') : r.kind === 'opening' ? tIn(l, 'stmt_opening_adv') : r.kind === 'discount' ? tIn(l, 'doc_discount') : r.kind === 'settled' ? tIn(l, 'stmt_paid_for', r.slip) : r.pending ? tIn(l, 'stmt_pending') : r.kind === 'advance' && r.slip ? tIn(l, 'stmt_adv_for', r.slip) : tIn(l, 'stmt_pay_in');
     return [what, r.mode && r.mode !== 'Adjust' ? modeWord(l, r.mode) : null].filter(Boolean).join(' · ');
   };
   return (

@@ -19,7 +19,7 @@ export function QuoteSheet({ o, onClose }) {
   useEffect(() => { loadCatalog().then(setCat).catch(() => setCat({ settings: {} })); }, []);
   const s = cat?.settings || {};
   const text = cat ? quoteText(o, { bill, lang, shop: s.slip_header?.name || company.value?.name || '', gstPct: Number(s.gst_pct ?? 18),
-    kachaPct: Number(s.kacha_pct ?? 10), tz: company.value?.timezone || 'Asia/Kolkata' }) : '';
+    kachaPct: Number(s.kacha_pct ?? 10), roundTotal: s.round_total === true, tz: company.value?.timezone || 'Asia/Kolkata' }) : '';
   const phone = o.customers?.phone;
   const send = () => { const url = waLink(phone, text); if (!openWhatsApp(url)) setAgain(url); };
   const copy = () => navigator.clipboard?.writeText(text).then(() => toast(t('qt_copied'))).catch(() => {});

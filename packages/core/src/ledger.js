@@ -87,6 +87,20 @@ export function khataList({ customers, orders, payments, oldDues = [], sides, al
     .filter((x) => x.l.due > 0 || x.l.adv > 0);
 }
 
+/**
+ * One finished slip's place in its customer's khata (9 Dec 2026): the khata's own split — money paid on the slip first,
+ * then khata payments and credit, oldest slip first — so the slip never asks for money the khata already shows as paid
+ * (slip #3 said "Balance ₹1,218.59" after ₹1,000 was paid into the khata).
+ * bills: the ledger's bills (or its entries — only bills are read); paidOnSlip: the payments on the slip itself.
+ * → { due, paid, fromKhata } or null when the slip is not in the khata (it was paid in full at pickup).
+ */
+export function slipKhataShare(bills, orderId, paidOnSlip) {
+  const b = (bills || []).find((x) => x.t === 'bill' && !x.old && x.oid === orderId);
+  if (!b) return null;
+  const own = Math.min(Math.max(0, r2(Number(paidOnSlip) || 0)), b.amt);
+  return { due: r2(b.rem), paid: r2(b.paid), fromKhata: r2(Math.max(0, b.paid - own)) };
+}
+
 /** Advance paid on one order, net of any returned or moved away. */
 export const advanceOf = (orderId, payments) =>
   r2(payments.filter((p) => p.oid === orderId && ADVANCE_KINDS.includes(p.kind)).reduce((a, p) => a + p.amt, 0));

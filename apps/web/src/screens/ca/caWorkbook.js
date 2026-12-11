@@ -1,7 +1,7 @@
 // The CA's monthly Excel file (22 Nov 2026), laid out the way the GST returns ask for it — written on this phone from
 // what the server worked out (gstMonth). English, plain numbers (so the CA can add them up), bold section and total rows.
 //   Summary · Checks · Sales register · HSN summary (Table 12) · Tally bill numbers (Table 13) · Purchase register ·
-//   GST expenses · Supplier credit notes · Deleted after Tally bill · GSTR-3B (rough) · Unpaid 180 days
+//   GST expenses · Supplier credit notes · Deleted after Tally bill · Returns — credit notes · GSTR-3B (rough) · Unpaid 180 days
 import { makeXlsx } from '../../lib/xlsx.js';
 
 const ck = (w, c) => (c.n === 1 && w(`ck_${c.id}_1`) !== `ck_${c.id}_1` ? w(`ck_${c.id}_1`, c.n) : w(`ck_${c.id}`, c.n));
@@ -63,6 +63,7 @@ export function caWorkbook(m, { w, flagText, monthName }) {
     if (c.id === 'tally_gap') return [x, 'Is this Tally bill cancelled, or made without a slip?', ''];
     if (c.id === 'tally_twin') return [x.tally_no, `on slips #${x.slips.join(', #')}`, ''];
     if (['tally_differs', 'tally_month', 'no_tally'].includes(c.id)) return [`#${x.slip_no}`, `${x.tally_no || 'no Tally no.'}${x.tally_total != null ? ` · Tally ${x.tally_total}` : ''}${x.tally_date ? ` · dated ${x.tally_date}` : ''}`, num(x.total)];
+    if (c.id === 'return_cn') return [`#${x.slip_no}`, `${x.customer} · returned ${x.date} · make a credit note in Tally`, num(x.total)];
     if (c.id === 'tally_cancel') return [`#${x.slip_no}`, `${x.tally_no} · deleted ${x.deleted_on} · ${x.need === 'cancel_bill' ? 'cancel the Tally bill' : 'make a credit note'}`, num(x.total)];
     if (c.id === 'pending_before') return [`#${x.slip_no}`, `${x.date} · ${x.customer}`, num(x.total)];
     if (c.id === 'sup_gst') return [x.bill_no, `${x.supplier} · GST no. ${SUP[x.gst_status] || x.gst_status}`, num(x.gst)];
@@ -80,15 +81,15 @@ export function caWorkbook(m, { w, flagText, monthName }) {
 
   // ---------- Sales register ----------
   const R = sheet('Sales register', ['Date', 'Slip no.', 'Tally bill no.', 'Tally date', 'Tally total', 'Customer', 'GSTIN', 'GSTR-1 table', 'Place of supply', 'Delivery',
-    'HSN', 'Description', 'Kg', 'Taxable value', 'GST rate %', 'CGST', 'SGST', 'IGST', 'GST', 'Total', 'Status', 'CA to check'],
-  [11, 8, 16, 11, 12, 24, 17, 18, 15, 18, 9, 22, 10, 13, 8, 11, 11, 11, 11, 13, 22, 40]);
+    'HSN', 'Description', 'Kg', 'Taxable value', 'GST rate %', 'CGST', 'SGST', 'IGST', 'GST', 'Round off', 'Total', 'Status', 'CA to check'],
+  [11, 8, 16, 11, 12, 24, 17, 18, 15, 18, 9, 22, 10, 13, 8, 11, 11, 11, 11, 9, 13, 22, 40]);
   for (const r of live) {
     R.add([r.date, /^\d+$/.test(String(r.slip_no)) ? Number(r.slip_no) : r.slip_no, r.tally_no, r.tally_date || '', num(r.tally_total), r.customer, r.gstin, TABLE[r.table] || '',
-      r.pos, DELIVERY[r.delivery] || '', r.hsn, r.desc, num(r.kg), num(r.taxable), num(r.rate), num(r.cgst), num(r.sgst), num(r.igst), num(r.gst), num(r.total),
+      r.pos, DELIVERY[r.delivery] || '', r.hsn, r.desc, num(r.kg), num(r.taxable), num(r.rate), num(r.cgst), num(r.sgst), num(r.igst), num(r.gst), r.round_off ? num(r.round_off) : '', num(r.total),
       r.status === 'deleted' ? 'Deleted later — credit note' : '', flagText(r.flags.filter((f) => f !== 'cancelled_later'))]);
   }
   R.add(['', '', '', '', '', 'TOTAL', '', '', '', '', '', '', sum(live, 'kg'), m.sales_totals.taxable, '', m.sales_totals.cgst, m.sales_totals.sgst, m.sales_totals.igst,
-    m.sales_totals.gst, m.sales_totals.total, '', ''], true);
+    m.sales_totals.gst, sum(live, 'round_off') || '', m.sales_totals.total, '', ''], true);
 
   // ---------- HSN summary (GSTR-1 Table 12) ----------
   const H = sheet('HSN summary', ['HSN', 'Description', 'UQC', 'Total quantity', 'Taxable value', 'Rate %', 'IGST', 'CGST', 'SGST', 'Total tax', 'Total value', 'Not split yet (CA to check)'],
@@ -157,12 +158,23 @@ export function caWorkbook(m, { w, flagText, monthName }) {
   }
   if (!m.cancelled.length) D.add(['', 'No GST slip was deleted after its Tally bill this month']);
 
+  // ---------- Steel returned on GST slips: credit notes (9 Dec 2026) ----------
+  const RN = sheet('Returns — credit notes', ['Returned on', 'Slip no.', 'Slip date', 'Tally bill no.', 'Customer', 'GSTIN', 'GSTR-1', 'Place of supply', 'Kg back',
+    'Taxable value', 'CGST', 'SGST', 'IGST', 'GST', 'Round off', 'Credit', 'Reason', 'Credit note in Tally'],
+  [11, 8, 11, 16, 22, 17, 12, 15, 9, 13, 10, 10, 10, 10, 9, 12, 24, 26]);
+  for (const x of m.returns || []) {
+    RN.add([x.date, x.slip_no, x.slip_date || '', x.tally_no || '', x.customer, x.gstin || '', x.table === 'b2b' ? 'CDNR (Table 9B)' : 'B2C / CDNUR', x.pos || '',
+      num(x.kg), num(x.taxable), num(x.cgst), num(x.sgst), num(x.igst), num(x.gst), x.round_off ? num(x.round_off) : '', num(x.total), x.reason || '',
+      x.cn_no ? `${x.cn_no}${x.cn_date ? ` · ${x.cn_date}` : ''}` : 'Not made yet']);
+  }
+  if (!(m.returns || []).length) RN.add(['', 'No steel came back on a GST slip this month']);
+
   // ---------- GSTR-3B (rough) ----------
   const B = sheet('GSTR-3B (rough)', ['', 'Taxable value', 'IGST', 'CGST', 'SGST', 'Total tax'], [58, 14, 12, 12, 12, 12]);
   const line = (label, x, strong) => B.add([label, x.taxable, x.igst, x.cgst, x.sgst, x.tax], strong);
   B.add(['3.1 (a) Sales and tax'], true);
   line('Tax on the GST slips', g.out);
-  line('Less: credit notes (GST slips deleted this month after an earlier month\'s bill)', g.credit_notes_out);
+  line('Less: credit notes (steel returned this month, and GST slips deleted this month after an earlier month\'s bill)', g.credit_notes_out);
   line('Net', g.out_net, true);
   B.gap().add(['3.2 Inter-state sales to people without a GST no., by state', 'Taxable value', 'IGST'], true);
   for (const x of g.inter_b2c) B.add([x.state, x.taxable, x.igst]);
@@ -181,5 +193,5 @@ export function caWorkbook(m, { w, flagText, monthName }) {
   if (!(m.unpaid180 || []).length) U.add(['', 'No GST bill is unpaid for 180 days']);
   U.add(['A GST bill not paid within 180 days: its GST credit is paid back until the supplier is paid (Section 16).']);
 
-  return makeXlsx([S, C, R, H, T, P, E, N, D, B, U].map((x) => x.done()));
+  return makeXlsx([S, C, R, H, T, P, E, N, D, RN, B, U].map((x) => x.done()));
 }

@@ -50,13 +50,42 @@ export function calcItem(item, mode, { minInch = 0 } = {}) {
   return { rows, est, weight, useAct, mat, cut, total: r2(mat + cut), sides, area, cuts: totalCuts, pcs, rate, cr, L: rows[0] ? rows[0].L : 0 };
 }
 
+/** Extra charges on a slip (9 Dec 2026): transport (bhada), loading / unloading (hamali), or another one with its name. */
+export const CHARGE_KINDS = Object.freeze(['transport', 'loading', 'other']);
+export const MAX_CHARGES = 10;
+export const MAX_CHARGE = 1000000;
+
+/**
+ * Check a slip's extra charges → { ok, list: [{ kind, amount, note }], total, problem }. Empty lines (no amount, no name)
+ * are dropped. problem: 'charge_kind' | 'charge_amount' | 'charge_name' (an "other" charge needs its name) | 'charge_many'.
+ */
+export function checkCharges(list) {
+  const out = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!c || ((c.amount == null || c.amount === '') && !String(c.note || '').trim())) continue;
+    const amount = r2(Number(c.amount));
+    const note = String(c.note || '').trim().slice(0, 60);
+    if (!CHARGE_KINDS.includes(c.kind)) return { ok: false, problem: 'charge_kind' };
+    if (!(amount > 0) || amount > MAX_CHARGE) return { ok: false, problem: 'charge_amount' };
+    if (c.kind === 'other' && !note) return { ok: false, problem: 'charge_name' };
+    out.push({ kind: c.kind, amount, ...(note ? { note } : {}) });
+  }
+  if (out.length > MAX_CHARGES) return { ok: false, problem: 'charge_many' };
+  return { ok: true, list: out, total: r2(out.reduce((t, c) => t + c.amount, 0)), problem: null };
+}
+
 /**
  * Order totals. bill: 'pakka' adds GST on the whole amount; 'kacha' adds the local %
  * spread into material and cutting; null = plain amount (bill not chosen yet).
  * Pass opts.bill to override the order's own bill type (for "what if" quotes).
  * The order's own gstPct/kachaPct (snapshotted at finish) win over the defaults.
+ *
+ * 9 Dec 2026 (owner walkthrough, approved by the owner): order.charges — transport / loading — are added as they are
+ * (the no-bill % is not added on them); on a GST bill they carry GST like the steel (part of the same sale).
+ * roundTotal: the total goes to the nearest rupee, the way Tally rounds a bill; the difference is `roff` (−0.50 … +0.50).
+ * With no charges and roundTotal off, every number is exactly the prototype's.
  */
-export function orderTotals(order, mode, { bill, gstPct = 18, kachaPct = 10, minInch = 0 } = {}) {
+export function orderTotals(order, mode, { bill, gstPct = 18, kachaPct = 10, minInch = 0, roundTotal = false } = {}) {
   let mat = 0, cut = 0, wt = 0, ok = false;
   (order.items || []).forEach((it) => {
     const c = calcItem(it, mode, { minInch });
@@ -64,6 +93,7 @@ export function orderTotals(order, mode, { bill, gstPct = 18, kachaPct = 10, min
   });
   mat = r2(mat); cut = r2(cut);
   const base = r2(mat + cut);
+  const chg = r2((order.charges || []).reduce((t, c) => t + (Number(c.amount) || 0), 0));
   const b = bill !== undefined ? bill : order.bill;
   let matK = mat, cutK = cut, gst = 0, pct = 0;
   if (b === 'kacha') {
@@ -72,10 +102,12 @@ export function orderTotals(order, mode, { bill, gstPct = 18, kachaPct = 10, min
     matK = r2(mat * f); cutK = r2(cut * f);
   } else if (b === 'pakka') {
     pct = order.gstPct ?? gstPct;
-    gst = r2((base * pct) / 100);
+    gst = r2(((base + chg) * pct) / 100);
   }
-  const total = r2(matK + cutK + gst);
-  return { mat, cut, base, matK, cutK, gst, total, adj: r2(total - base), pct, wt, ok, bill: b };
+  const raw = r2(matK + cutK + chg + gst);
+  const total = roundTotal ? Math.round(raw) : raw;
+  const roff = r2(total - raw);
+  return { mat, cut, base, matK, cutK, chg, gst, raw, roff, total, adj: r2(total - base - chg), pct, wt, ok, bill: b };
 }
 
 /** Estimated sizes until weighed; actual weights from 'weighed' onwards. */

@@ -20,6 +20,7 @@ const MOVE = {
   sale: ['mv_sale', 'PackageMinus', 'neutral'], sale_undo: ['mv_sale_undo', 'Undo2', 'ok'],
   adjust: ['mv_adjust', 'ClipboardCheck', 'warn'], scrap: ['mv_scrap', 'Minus', 'warn'],
   return_out: ['st_k_return_out', 'Undo2', 'warn'], return_undo: ['st_k_return_undo', 'Undo2', 'ok'],   // goods sent back to the supplier (5 Nov 2026)
+  sale_return: ['mv_sale_return', 'PackageOpen', 'ok'], sale_return_undo: ['mv_sale_return_undo', 'Undo2', 'neutral'],   // a customer brought steel back (9 Dec 2026)
 };
 
 export function StockItem({ id }) {
@@ -40,7 +41,7 @@ export function StockItem({ id }) {
   const it = d.item;
   const onHand = Number(it.on_hand);
   const booked = extra?.booked || 0;
-  const sold = d.moves.filter((m) => m.kind === 'sale' || m.kind === 'sale_undo');
+  const sold = d.moves.filter((m) => ['sale', 'sale_undo', 'sale_return', 'sale_return_undo'].includes(m.kind));   // what came back is not sold
   const soldKg = r2(-sold.reduce((a, m) => a + Number(m.kg), 0));
   const inKg = r2(d.moves.filter((m) => m.kind === 'purchase' || m.kind === 'purchase_undo').reduce((a, m) => a + Number(m.kg), 0));
   const soldValue = d.can_cost ? r2(-sold.reduce((a, m) => a + Number(m.kg) * Number(m.sell_rate || 0), 0)) : null;

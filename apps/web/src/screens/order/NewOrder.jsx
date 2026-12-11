@@ -118,7 +118,7 @@ export function NewOrder() {
   const resolved = useMemo(() => (items || []).map(resolve), [items, cat, special, stock]);
   const totals = useMemo(() => {
     const coreItems = resolved.filter((r) => r.calc).map((r) => r.core);
-    const opt = { minInch, gstPct: Number(settings.gst_pct ?? 18), kachaPct: Number(settings.kacha_pct ?? 10) };
+    const opt = { minInch, gstPct: Number(settings.gst_pct ?? 18), kachaPct: Number(settings.kacha_pct ?? 10), roundTotal: settings.round_total === true };
     return {
       plain: orderTotals({ items: coreItems }, 'est', { ...opt, bill: null }),
       gst: orderTotals({ items: coreItems }, 'est', { ...opt, bill: 'pakka' }),

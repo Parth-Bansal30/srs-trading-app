@@ -138,6 +138,17 @@ Slip numbers are handed out by the database one at a time (20 phones at once →
 numbers, tested). Daily/monthly/yearly numbers only have to be unique **within their period**
 ("22Sep-1" comes back next year — allowed); the internal number is unique for ever.
 
+| **Owner walkthrough fixes (9 Dec 2026)** | | |
+| `finalizeOrder {charges}` | money | `charges: [{kind: transport·loading·other, amount, note}]` (core `checkCharges`; "other" needs its name). GST on the charges on a GST bill, no no-bill % on them; the total goes to the rupee when the shop's `round_total` setting is on (core `orderTotals` → `chg`, `roff`). Sent to the database as `totals.charges`, `totals.round_off`, `round_total`. Finishing raises owner checks: `rate_below_list` (an item more than ₹1/kg below the list / the customer's own rate, typed by someone who is not an owner — from the audit log) and `sold_no_stock` (items from no stock, once the shop keeps stock) |
+| `slipDoc` | money | the slip's balance is the khata's (core `slipKhataShare`): khata payments and credit set against it show as one line `{kind: 'from_khata'}`; charges and the round-off ride along |
+| `dayBook` | money | "left" per slip is the khata's; `returns` (steel returned in the period) — off sales, GST and (cost known) the rough profit |
+| `settleBalance` | money + khata + delete (owner) | `{customer_id, order_id? \| side, amount, note}` — a discount: payment kind `discount`, mode Adjust (never money in), never more than the khata shows as left there |
+| `returnContext` (read) | money + khata | a finished slip's items with kg sold / already back / left, its bill and %, the shop's rounding |
+| `returnSale` | money + khata | `{order_id, lines: [{item_id, kg}], less?, reason}` — core `returnCalc` again on the server: credit at the slip's rate (+no-bill % / GST), less what is kept back, rounded; payment kind `return` (Adjust) on the slip, kg back into stock (`sale_return` moves), a `sale_return` card (GST: credit note needed; or by a non-owner) |
+| `returnCn` | money + khata (change: owner) | `{return_id, cn_no, cn_date}` the CA's Tally credit note; typing it closes the card; `''` takes it off (owner) |
+| `returnCancel` | money + khata + delete (owner) | `{return_id, reason}` opposite entries, stock out again; refused once a credit note no. is typed |
+| `gstMonth` | money + khata | also `returns` (GST credit notes, core `returnRow`), in GSTR-3B and the `return_cn` check; charges are shared over the slip's steel by value; the round-off sits on the slip's last register row |
+
 ## Switching on Ask Claude (owner's to-do, when wanted)
 1. Create an API key at console.anthropic.com (billing on the owner's account).
 2. Supabase dashboard → Edge Functions → Secrets → add `ANTHROPIC_API_KEY` (typed there by the

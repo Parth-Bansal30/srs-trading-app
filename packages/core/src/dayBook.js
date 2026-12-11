@@ -67,6 +67,15 @@ export function dayBookSummary(raw) {
       t.kg = r3(t.kg + n(it.kg)); t.slips.add(o.id); top.set(k, t);
     }
   }
+  // steel returned in the period (9 Dec 2026): credit given back comes off the sales, its GST off the GST on sales, and
+  // — where the steel's cost is known — off the rough profit too
+  const ret = { total: 0, gst: 0, kg: 0, n: 0 };
+  for (const r of raw?.returns || []) {
+    const credit = n(r.credit); const g = n(r.gst);
+    ret.total = r2(ret.total + credit); ret.gst = r2(ret.gst + g); ret.kg = r3(ret.kg + n(r.kg)); ret.n += 1;
+    if (r.cost != null) { profit.sales = r2(profit.sales - (credit - g)); profit.amount = r2(profit.amount - (credit - g - n(r.cost))); }
+  }
+  s.returns = ret.total; s.net = r2(s.total - ret.total); s.gst = r2(s.gst - ret.gst);
   const mi = { total: 0, cash: 0, bank: 0, count: (raw?.money_in || []).length };
   for (const p of raw?.money_in || []) {
     const a = n(p.amount); mi.total = r2(mi.total + a);
@@ -98,7 +107,7 @@ export function dayBookSummary(raw) {
   const prev = raw?.prev ? n(raw.prev.total) : null;
   const days = [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
   return {
-    sales: s, profit, money_in: mi, money_out: mo, bought, gst, to_pay: raw?.to_pay || null,
+    sales: s, returns: ret, profit, money_in: mi, money_out: mo, bought, gst, to_pay: raw?.to_pay || null,
     prev, change: prev ? Math.round(((s.total - prev) / prev) * 100) : null,
     days, best: days.reduce((b, d) => (!b || d.total > b.total ? d : b), null),
     top: [...top.values()].map((t) => ({ key: t.key, g: t.g, sh: t.sh, d: t.d, u: t.u, kg: t.kg, slips: t.slips.size })).sort((a, b) => b.kg - a.kg).slice(0, 5),
